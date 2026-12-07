@@ -31,6 +31,11 @@ pub struct RigState {
     /// RF gain, 0 to 1.
     pub rf: f32,
     pub mute: bool,
+    /// Automatic notch filter.
+    pub anf: bool,
+    /// AGC setting, as Hamlib numbers it; `None` when the rig does not
+    /// report it.
+    pub agc: Option<i32>,
     /// Signal strength in dB relative to S9.
     pub strength: i32,
 }
@@ -38,12 +43,16 @@ pub struct RigState {
 #[derive(Debug, Clone)]
 pub enum Cmd {
     Vfo(String),
+    /// A VFO operation, such as `BAND_UP`.
+    Op(&'static str),
     Freq(u64),
     /// A passband of 0 asks for the rig's default width.
     Mode { mode: String, passband: i64 },
     Af(f32),
     Rf(f32),
     Mute(bool),
+    Anf(bool),
+    Agc(i32),
 }
 
 /// Starts the worker. Commands sent while the rig is unreachable are dropped.
@@ -184,6 +193,12 @@ impl Poller {
         if let Some(mute) = self.read("function MUTE", |r| r.get_func("MUTE"), rig)? {
             state.mute = mute;
         }
+        if let Some(anf) = self.read("function ANF", |r| r.get_func("ANF"), rig)? {
+            state.anf = anf;
+        }
+        if let Some(agc) = self.read("level AGC", |r| r.get_level("AGC"), rig)? {
+            state.agc = Some(agc.round() as i32);
+        }
         Ok(())
     }
 
@@ -212,27 +227,34 @@ impl Poller {
 #[derive(Default)]
 struct Pending {
     vfo: Option<String>,
+    /// Unlike the rest, every operation counts: two presses move two bands.
+    ops: Vec<&'static str>,
     freq: Option<u64>,
     mode: Option<(String, i64)>,
     af: Option<f32>,
     rf: Option<f32>,
     mute: Option<bool>,
+    anf: Option<bool>,
+    agc: Option<i32>,
 }
 
 impl Pending {
     fn push(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Vfo(vfo) => self.vfo = Some(vfo),
+            Cmd::Op(op) => self.ops.push(op),
             Cmd::Freq(hz) => self.freq = Some(hz),
             Cmd::Mode { mode, passband } => self.mode = Some((mode, passband)),
             Cmd::Af(v) => self.af = Some(v),
             Cmd::Rf(v) => self.rf = Some(v),
             Cmd::Mute(on) => self.mute = Some(on),
+            Cmd::Anf(on) => self.anf = Some(on),
+            Cmd::Agc(value) => self.agc = Some(value),
         }
     }
 
     /// Sends the commands. Returns whether the whole state should be read
-    /// back at once, because the VFO or the mode was changed.
+    /// back at once, because the VFO, the band or the mode was changed.
     fn apply(self, rig: &mut RigCtl, state: &mut RigState) -> rigctl::Result<bool> {
         let mut refresh = false;
         // The VFO goes first: the other commands are meant for the new one.
@@ -241,6 +263,31 @@ impl Pending {
         {
             state.vfo = vfo;
             refresh = true;
+        }
+        for op in self.ops {
+            match rig.vfo_op(op) {
+                Ok(()) => refresh = true,
+                // Some rigs only step from one amateur band to the next
+                // (sdroxide rejects the operation anywhere else): go to the
+                // nearest amateur band instead, from where they can step.
+                Err(RigError::Rig(code)) => {
+                    let current = rig.get_freq().unwrap_or(state.freq);
+                    let target = match op {
+                        "BAND_UP" => band_beside(current, true),
+                        "BAND_DOWN" => band_beside(current, false),
+                        _ => None,
+                    };
+                    match target {
+                        Some(hz) if accepted("set the frequency", rig.set_freq(hz))? => {
+                            state.freq = hz;
+                            refresh = true;
+                        }
+                        Some(_) => {}
+                        None => eprintln!("rig refused: {op} (RPRT {code})"),
+                    }
+                }
+                Err(e) => return Err(e),
+            }
         }
         if let Some(hz) = self.freq
             && accepted("set the frequency", rig.set_freq(hz))?
@@ -269,7 +316,41 @@ impl Pending {
         {
             state.mute = on;
         }
+        if let Some(on) = self.anf
+            && accepted("set the notch filter", rig.set_func("ANF", on))?
+        {
+            state.anf = on;
+        }
+        if let Some(value) = self.agc
+            && accepted("set the AGC", rig.set_level_int("AGC", value))?
+        {
+            state.agc = Some(value);
+        }
         Ok(refresh)
+    }
+}
+
+/// Amateur bands as (lower edge, upper edge, frequency to land on), in Hz.
+const BANDS: [(u64, u64, u64); 10] = [
+    (1_800_000, 2_000_000, 1_900_000),
+    (3_500_000, 4_000_000, 3_750_000),
+    (7_000_000, 7_300_000, 7_150_000),
+    (10_100_000, 10_150_000, 10_125_000),
+    (14_000_000, 14_350_000, 14_200_000),
+    (18_068_000, 18_168_000, 18_120_000),
+    (21_000_000, 21_450_000, 21_250_000),
+    (24_890_000, 24_990_000, 24_940_000),
+    (28_000_000, 29_700_000, 28_500_000),
+    (50_000_000, 54_000_000, 50_150_000),
+];
+
+/// Where to land in the first amateur band entirely above `freq`, or
+/// entirely below it.
+fn band_beside(freq: u64, up: bool) -> Option<u64> {
+    if up {
+        BANDS.iter().find(|band| band.0 > freq).map(|band| band.2)
+    } else {
+        BANDS.iter().rev().find(|band| band.1 < freq).map(|band| band.2)
     }
 }
 
@@ -279,9 +360,28 @@ fn accepted(action: &str, result: rigctl::Result<()>) -> rigctl::Result<bool> {
     match result {
         Ok(()) => Ok(true),
         Err(RigError::Rig(code)) => {
-            eprintln!("rig refused to {action} (RPRT {code})");
+            eprintln!("rig refused: {action} (RPRT {code})");
             Ok(false)
         }
         Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_amateur_band_beside_a_frequency() {
+        // From the 22 m broadcast band.
+        assert_eq!(band_beside(13_570_000, true), Some(14_200_000));
+        assert_eq!(band_beside(13_570_000, false), Some(10_125_000));
+        // From inside a band, the next one.
+        assert_eq!(band_beside(14_257_000, true), Some(18_120_000));
+        assert_eq!(band_beside(14_257_000, false), Some(10_125_000));
+        // Nothing beyond the ends.
+        assert_eq!(band_beside(1_000_000, false), None);
+        assert_eq!(band_beside(100_000_000, true), None);
+        assert_eq!(band_beside(100_000_000, false), Some(50_150_000));
     }
 }

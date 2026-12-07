@@ -172,10 +172,21 @@ highlighted, and on every key the mode it stands for is drawn larger.
 | 3 | AM / SAM | `AM`, `SAM` |
 | 4 | WFM / NFM | `WFM`, `FM` |
 | 5 | VFO A / VFO B | `VFOA`, `VFOB` |
-| 6 to 8 | unused | |
+| 6 | Band ▲ / band ▼ | `BAND_UP`, `BAND_DOWN` |
+| 7 | ANF on / off | function `ANF` |
+| 8 | AGC: off, fast, medium, slow | level `AGC`: 0, 2, 5, 3 |
 
 Key 5, the first of the lower row, switches between the two VFOs and shows
 which one is in use. It is dimmed when the rig does not report its VFO.
+
+Key 6 changes band: a short press goes up a band, holding the key for 0.4
+second goes down a band. sdroxide only changes band from inside an amateur
+band and refuses elsewhere, on a broadcast band for instance; rigdeck then
+tunes to the nearest amateur band in that direction itself.
+
+Key 7 turns the automatic notch filter on or off, and key 8 steps through the
+AGC settings. Each shows its current value and is highlighted while the
+setting is on.
 
 sdroxide answers `CW` for both CW sidebands; the key then keeps showing the
 sideband that was chosen.

@@ -33,6 +33,19 @@ const DIAL_RF_GAIN: u8 = 3;
 const KEY_VFO: u8 = 4;
 const VFOS: [(&str, &str); 2] = [("VFO A", "VFOA"), ("VFO B", "VFOB")];
 
+/// Key that changes band: a short press goes up, holding it goes down.
+const KEY_BAND: u8 = 5;
+/// How long the band key must be held to go down instead of up.
+const LONG_PRESS: Duration = Duration::from_millis(400);
+
+/// Key that turns the automatic notch filter on or off.
+const KEY_ANF: u8 = 6;
+/// Key that steps through the AGC settings.
+const KEY_AGC: u8 = 7;
+/// AGC settings in the order the key steps through them, with the number
+/// Hamlib gives each.
+const AGC: [(i32, &str); 4] = [(0, "OFF"), (2, "FAST"), (5, "MED"), (3, "SLOW")];
+
 /// Change of volume or RF gain per dial step.
 const LEVEL_STEP: f32 = 0.02;
 const MAX_PASSBAND: i64 = 250_000;
@@ -77,6 +90,8 @@ struct Touched {
     af: Option<Instant>,
     rf: Option<Instant>,
     mute: Option<Instant>,
+    anf: Option<Instant>,
+    agc: Option<Instant>,
 }
 
 fn held(touched: Option<Instant>) -> bool {
@@ -91,6 +106,8 @@ struct App {
     touched: Touched,
     step: usize,
     mode_keys: ModeKeys,
+    /// When the band key went down, until its press has been acted on.
+    band_press: Option<Instant>,
     cmds: Sender<Cmd>,
 }
 
@@ -102,6 +119,7 @@ impl App {
             touched: Touched::default(),
             step: DEFAULT_STEP,
             mode_keys: ModeKeys::new(),
+            band_press: None,
             cmds,
         }
     }
@@ -131,6 +149,12 @@ impl App {
         if !held(self.touched.mute) {
             self.rig.mute = reported.mute;
         }
+        if !held(self.touched.anf) {
+            self.rig.anf = reported.anf;
+        }
+        if !held(self.touched.agc) {
+            self.rig.agc = reported.agc;
+        }
         if reported.connected {
             self.mode_keys.observe(&reported.mode);
         }
@@ -154,8 +178,18 @@ impl App {
         self.send(Cmd::Mode { mode, passband });
     }
 
+    /// Acts on what depends on time rather than on an event: the band key
+    /// goes down a band as soon as it has been held long enough.
+    fn tick(&mut self) {
+        if self.band_press.is_some_and(|since| since.elapsed() >= LONG_PRESS) {
+            self.band_press = None;
+            self.send(Cmd::Op("BAND_DOWN"));
+        }
+    }
+
     fn handle(&mut self, event: Event) {
         if !self.rig.connected {
+            self.band_press = None;
             return;
         }
         match event {
@@ -204,6 +238,32 @@ impl App {
                 self.send(Cmd::Vfo(vfo.to_string()));
             }
 
+            Event::KeyDown(KEY_BAND) => self.band_press = Some(Instant::now()),
+            // Released before the long press was reached: a short press.
+            Event::KeyUp(KEY_BAND) => {
+                if self.band_press.take().is_some() {
+                    self.send(Cmd::Op("BAND_UP"));
+                }
+            }
+
+            Event::KeyDown(KEY_ANF) => {
+                self.rig.anf = !self.rig.anf;
+                self.touched.anf = Some(Instant::now());
+                self.send(Cmd::Anf(self.rig.anf));
+            }
+            // `None` means the rig does not report its AGC.
+            Event::KeyDown(KEY_AGC) => {
+                if let Some(current) = self.rig.agc {
+                    let next = match AGC.iter().position(|&(value, _)| value == current) {
+                        Some(i) => AGC[(i + 1) % AGC.len()].0,
+                        None => AGC[0].0,
+                    };
+                    self.rig.agc = Some(next);
+                    self.touched.agc = Some(Instant::now());
+                    self.send(Cmd::Agc(next));
+                }
+            }
+
             Event::KeyDown(key) if (key as usize) < GROUPS.len() => {
                 // Passband 0 asks the rig for the new mode's default width.
                 if let Some(mode) = self.mode_keys.press(key as usize, &self.rig.mode) {
@@ -233,7 +293,35 @@ impl App {
             selected: connected && self.rig.vfo == name,
         });
         keys[KEY_VFO as usize] = KeyFace { lines: lines.collect(), active: false };
+        let lines = ["BAND \u{25b2}", "BAND \u{25bc}"].map(|label| KeyLine {
+            label: label.to_string(),
+            enabled: connected,
+            selected: connected,
+        });
+        keys[KEY_BAND as usize] = KeyFace { lines: lines.into(), active: false };
+        let anf = connected && self.rig.anf;
+        keys[KEY_ANF as usize] = setting_key("ANF", if anf { "ON" } else { "OFF" }, connected, anf);
+        let agc = self.rig.agc.filter(|_| connected);
+        let value = match agc {
+            Some(value) => match AGC.iter().find(|&&(v, _)| v == value) {
+                Some(&(_, name)) => name.to_string(),
+                None => value.to_string(),
+            },
+            None => "--".to_string(),
+        };
+        keys[KEY_AGC as usize] = setting_key("AGC", &value, agc.is_some(), agc.is_some_and(|v| v != 0));
         View { rig: &self.rig, addr, step: STEPS[self.step], keys }
+    }
+}
+
+/// The face of a key that shows a setting's name over its value.
+fn setting_key(name: &str, value: &str, enabled: bool, active: bool) -> KeyFace {
+    KeyFace {
+        lines: vec![
+            KeyLine { label: name.to_string(), enabled, selected: false },
+            KeyLine { label: value.to_string(), enabled, selected: enabled },
+        ],
+        active,
     }
 }
 
@@ -262,6 +350,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
             timeout = Duration::ZERO;
         }
+        app.tick();
         while let Ok(state) = states.try_recv() {
             app.reported = state;
         }

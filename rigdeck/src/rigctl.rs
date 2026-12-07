@@ -98,6 +98,11 @@ impl RigCtl {
         self.set(&format!("V {vfo}"))
     }
 
+    /// Runs a VFO operation, such as `BAND_UP`.
+    pub fn vfo_op(&mut self, op: &str) -> Result<()> {
+        self.set(&format!("G{} {op}", self.vfo))
+    }
+
     pub fn get_level(&mut self, level: &str) -> Result<f64> {
         let lines = self.get(&format!("l{} {level}", self.vfo), 1)?;
         parse_f64(&lines[0])
@@ -105,6 +110,11 @@ impl RigCtl {
 
     pub fn set_level(&mut self, level: &str, value: f64) -> Result<()> {
         self.set(&format!("L{} {level} {value:.3}", self.vfo))
+    }
+
+    /// Sets a level whose values are whole numbers, such as `AGC`.
+    pub fn set_level_int(&mut self, level: &str, value: i32) -> Result<()> {
+        self.set(&format!("L{} {level} {value}", self.vfo))
     }
 
     pub fn get_func(&mut self, func: &str) -> Result<bool> {
@@ -209,6 +219,10 @@ mod tests {
                         vfo = name.to_string();
                         "RPRT 0".into()
                     }
+                    ["G", "BAND_UP"] => {
+                        freq = 18_100_000;
+                        "RPRT 0".into()
+                    }
                     ["l", "AF"] => "0.500".into(),
                     ["l", "STRENGTH"] => "-13".into(),
                     ["L", "AF", _] => "RPRT 0".into(),
@@ -245,6 +259,9 @@ mod tests {
         assert_eq!(rig.get_vfo().unwrap(), "VFOB");
 
         assert!(!rig.get_func("MUTE").unwrap());
+        rig.vfo_op("BAND_UP").unwrap();
+        assert_eq!(rig.get_freq().unwrap(), 18_100_000);
+        assert!(matches!(rig.vfo_op("NOPE"), Err(RigError::Rig(-11))));
         rig.set_func("MUTE", true).unwrap();
         assert!(rig.get_func("MUTE").unwrap());
     }

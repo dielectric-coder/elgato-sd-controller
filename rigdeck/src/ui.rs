@@ -147,6 +147,7 @@ impl Ui {
             }
             2 => {
                 self.text(&mut img, "IF WIDTH", 30.0, 190.0, 100.0, 22.0, WHITE);
+                bar(&mut img, 20, 44, 160, 10, width_fraction(rig.passband), GREEN);
                 let width = if rig.passband > 0 { format_hz(rig.passband as u64) } else { "--".into() };
                 self.text(&mut img, &width, 26.0, 190.0, 100.0, 78.0, WHITE);
             }
@@ -165,6 +166,11 @@ impl Ui {
         let mut width = 0.0;
         let mut previous = None;
         for c in text.chars() {
+            if arrow(c).is_some() {
+                width += px * ARROW_ADVANCE;
+                previous = None;
+                continue;
+            }
             let id = font.glyph_id(c);
             if let Some(p) = previous {
                 width += font.kern(p, id);
@@ -175,7 +181,10 @@ impl Ui {
         width
     }
 
-    /// Draws `text` centred on (`cx`, `cy`), shrinking it below `px` if it
+    /// Draws `text` centred on (`cx`, `cy`). The arrows `▲` and `▼` are drawn
+    /// as triangles, since most text fonts lack them.
+    ///
+    /// The text is shrunk below `px` if it
     /// would be wider than `max_width`.
     #[allow(clippy::too_many_arguments)]
     fn text(&self, img: &mut RgbImage, text: &str, px: f32, max_width: f32, cx: f32, cy: f32, colour: Colour) {
@@ -186,6 +195,12 @@ impl Ui {
         let mut x = cx - self.text_width(text, px) / 2.0;
         let mut previous = None;
         for c in text.chars() {
+            if let Some(up) = arrow(c) {
+                triangle(img, x + px * ARROW_ADVANCE / 2.0, cy, px * 0.62, px * 0.56, up, colour);
+                x += px * ARROW_ADVANCE;
+                previous = None;
+                continue;
+            }
             let id = font.glyph_id(c);
             if let Some(p) = previous {
                 x += font.kern(p, id);
@@ -222,6 +237,36 @@ fn zone_content(zone: usize, view: &View) -> String {
         1 => format!("{} {}", percent(rig.af), rig.mute),
         2 => rig.passband.to_string(),
         _ => format!("{} {}", rig.strength, percent(rig.rf)),
+    }
+}
+
+/// Width taken by an arrow, as a fraction of the text size.
+const ARROW_ADVANCE: f32 = 0.72;
+
+/// Whether `c` is an arrow drawn as a triangle, and if so whether it points
+/// up.
+fn arrow(c: char) -> Option<bool> {
+    match c {
+        '\u{25b2}' => Some(true),
+        '\u{25bc}' => Some(false),
+        _ => None,
+    }
+}
+
+/// Fills a triangle centred on (`cx`, `cy`), pointing up or down.
+fn triangle(img: &mut RgbImage, cx: f32, cy: f32, width: f32, height: f32, up: bool, colour: Colour) {
+    let top = (cy - height / 2.0).round() as i32;
+    let rows = height.round() as i32;
+    for row in 0..rows {
+        // Distance from the tip, from 0 to 1.
+        let from_tip = (if up { row } else { rows - 1 - row }) as f32 + 0.5;
+        let half = width / 2.0 * from_tip / rows as f32;
+        let y = top + row;
+        for x in (cx - half).round() as i32..(cx + half).round() as i32 {
+            if x >= 0 && y >= 0 && (x as u32) < img.width() && (y as u32) < img.height() {
+                img.put_pixel(x as u32, y as u32, Rgb(colour));
+            }
+        }
     }
 }
 
@@ -285,6 +330,19 @@ fn strength_fraction(db: i32) -> f32 {
     (db + 54) as f32 / 114.0
 }
 
+/// Narrowest and widest filters the width gauge can show, in Hz.
+const GAUGE_WIDTHS: (f32, f32) = (50.0, 250_000.0);
+
+/// Position on the width gauge. The scale is logarithmic, so that a 500 Hz
+/// CW filter and a 192 kHz FM broadcast filter both read usefully.
+fn width_fraction(passband: i64) -> f32 {
+    let (narrow, wide) = GAUGE_WIDTHS;
+    if passband <= 0 {
+        return 0.0;
+    }
+    ((passband as f32 / narrow).ln() / (wide / narrow).ln()).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +365,16 @@ mod tests {
         assert_eq!(format_hz(2400), "2.4 kHz");
         assert_eq!(format_hz(2750), "2.75 kHz");
         assert_eq!(format_hz(100_000), "100 kHz");
+    }
+
+    #[test]
+    fn places_widths_on_the_gauge() {
+        assert_eq!(width_fraction(0), 0.0);
+        assert_eq!(width_fraction(50), 0.0);
+        assert_eq!(width_fraction(250_000), 1.0);
+        assert_eq!(width_fraction(1_000_000), 1.0);
+        assert!(width_fraction(500) < width_fraction(2700));
+        assert!((width_fraction(2700) - 0.47).abs() < 0.01);
     }
 
     #[test]
