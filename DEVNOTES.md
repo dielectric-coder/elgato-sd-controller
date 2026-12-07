@@ -1,0 +1,335 @@
+# Developer notes
+
+Working notes for rigdeck. They record what was learned about the radios'
+control commands on 2026-12-07, before deciding how rigdeck should grow past
+its proof of concept.
+
+## Contents
+
+- [Summary](#summary)
+- [Commands by function](#commands-by-function)
+- [Modes](#modes)
+- [Design implications](#design-implications)
+- [sdroxide in detail](#sdroxide-in-detail)
+- [Yaesu FTX-1 in detail](#yaesu-ftx-1-in-detail)
+- [ELAD FDM-DUO in detail](#elad-fdm-duo-in-detail)
+- [Sources and confidence](#sources-and-confidence)
+
+## Summary
+
+Three radios were compared: **sdroxide** (software, the one rigdeck supports
+today), the **Yaesu FTX-1** and the **ELAD FDM-DUO**.
+
+- sdroxide is controlled through the rigctld network protocol, which it
+  serves itself. rigdeck speaks that protocol directly.
+- The FTX-1 and the FDM-DUO each have a native serial CAT protocol of
+  two-letter commands ended by `;`. Hamlib has a backend for both
+  (models 1051 and 33001), so both can in principle be reached through
+  Hamlib's `rigctld` daemon with no change to rigdeck.
+- **The Hamlib backend for the FDM-DUO does not match ELAD's manual.** It
+  sends Kenwood TS-480 commands that the FDM-DUO accepts but ignores. Going
+  through `rigctld` for that radio would leave controls such as the volume
+  doing nothing. See [Design implications](#design-implications).
+- The Hamlib backend for the FTX-1 is marked **Beta** in Hamlib 4.7.2.
+
+Nothing in the FTX-1 and FDM-DUO columns has been tried on a radio.
+
+## Commands by function
+
+sdroxide cells are rigctld commands: lowercase reads, uppercase sets. The two
+other columns are native CAT mnemonics. An empty cell means the radio has no
+such command.
+
+| Function | sdroxide | Yaesu FTX-1 | ELAD FDM-DUO |
+|---|---|---|---|
+| VFO A frequency | `f` / `F` | `FA` | `FA` |
+| VFO B frequency | `V VFOB` then `f` / `F` | `FB` | `FB` |
+| Mode | `m` / `M` | `MD` | `MD` |
+| Filter width | `m` / `M` (in Hz) | `SH` (table index), `NA` | `RF` (table index) |
+| IF shift | | `IS` | |
+| Select VFO | `v` / `V` | `VS` | `FR` |
+| Swap VFOs | `G XCHG` | `SV` | |
+| Copy VFO | `G CPY` | `AB`, `BA` | `VE` |
+| Split | `s` / `S` | `ST`, `FT` | `SP` |
+| RIT | `j` / `J` | `CF` | `RT`, `RV`, `RC` |
+| XIT | `z` / `Z` | `CF` | |
+| PTT | `t` / `T` | `TX`, `MX` | `TX`, `RX` |
+| Volume | `l AF` / `L AF` | `AG` | `VM` |
+| Mute | `u MUTE` / `U MUTE` | | |
+| RF gain | `l RF` / `L RF` | `RG` | `GC1` + `GS1` (manual gain) |
+| Squelch | `l SQL` / `L SQL` | `SQ` | `SQ` |
+| Mic gain | `l MICGAIN` / `L MICGAIN` | `MG` | `MG` |
+| RF power | `l RFPOWER` / `L RFPOWER` | `PC` | `TQ`, `TP` |
+| AGC | `l AGC` / `L AGC` | `GT` | `GC0` + `GS0`, `TH` |
+| Preamp | | `PA` | |
+| Attenuator | | `RA` | `AT` |
+| Noise blanker | `u NB` / `U NB` | `NL` | `NK` |
+| Noise reduction | `u NR` / `U NR`, `l NR` / `L NR` | `RL` | `NC` |
+| Auto notch | `u ANF` / `U ANF` | `BC` | `NO` |
+| Manual notch | | `BP` | |
+| Contour / APF | | `CO` | |
+| S-meter | `l STRENGTH` | `SM` | `SM`, `RI` |
+| TX meters (power, SWR…) | | `RM` | `FP`, `RP`, `WR` |
+| Band up / down | `G BAND_UP`, `G BAND_DOWN` | `BU`, `BD` | |
+| Direct band select | | `BS` | |
+| Tuning step | | `FN`, `EO` | `SI` |
+| Dial lock | | `LK` | |
+| Tuner / tune carrier | `G TUNE` | `AC` | `TX2` |
+| Power on / off | `\get_powerstat` | `PS` | |
+| CW speed | | `KS` | `CS` |
+| CW pitch | | `KP` | `PI` |
+| Break-in | | `BI`, `SD` | `CD` (delay only) |
+| CW memory playback | | `KY`, `KM` | `SW`, `CM` |
+| VOX | | `VX`, `VG`, `VD` | |
+| Speech compressor | | `PR`, `PL` | `CG` |
+| TX monitor | | `ML` | |
+| Voice memory playback | `\send_voice_mem` | `PB` | |
+| Memory channels | | `MC`, `CH`, `VM`, `MA`, `AM` | `MC`, `MR`, `MW` |
+| CTCSS / DCS, repeater shift | | `CT`, `CN`, `OS` | |
+| Whole status in one read | | `IF`, `OI`, `RI` | `IF`, `GI` |
+| Identification | `_` | `ID` | `ID` |
+| Pushed updates (no polling) | | `AI` | |
+
+## Modes
+
+| Radio | Modes |
+|---|---|
+| sdroxide | AM, CW, USB, LSB, RTTY, FM, WFM, CWR, RTTYR, PKTLSB, PKTUSB, SAM, DSB, PSK, PSKR, SPEC |
+| FTX-1 | LSB, USB, CW-U, CW-L, FM, FM-N, AM, AM-N, RTTY-L, RTTY-U, DATA-L, DATA-U, DATA-FM, DATA-FM-N, PSK, C4FM-DN, C4FM-VW |
+| FDM-DUO | LSB, USB, CW, CWR, FM, AM |
+
+Common to all three: LSB, USB, CW, CW reverse, FM, AM.
+
+## Design implications
+
+- **FDM-DUO through Hamlib is unreliable.** Hamlib's backend is a lightly
+  edited Kenwood TS-480 copy. It sends `AG`, `RG`, `PC`, `GT`, and on/off
+  `NB`, `NR`, `BC`, `VX`. ELAD's manual lists these as compatibility
+  commands that have no effect, or as read-only. Hamlib also advertises no
+  `STRENGTH` level for this radio, so rigdeck would show no S-meter.
+  Frequency, mode, VFO, split, RIT and PTT use real commands and should work.
+- **FTX-1 through Hamlib is Beta.** The backend covers most of the table,
+  including the levels and functions rigdeck uses today.
+- **Units differ.** sdroxide takes the filter width in Hz and levels as 0 to
+  1. Both radios use table indexes for the filter width, and their own level
+  ranges: 0–255 on the FTX-1, mostly 0–10 or 0–100 on the FDM-DUO.
+- **On/off and level are often one command** on the two radios (noise
+  blanker, noise reduction: level 0 means off). sdroxide separates the
+  on/off function from the level.
+- **Only the FTX-1 can push changes** (`AI`). sdroxide and the FDM-DUO must be
+  polled.
+- **Mute exists only on sdroxide.** On the radios, the nearest equivalent is
+  setting the volume to zero and remembering the previous value.
+- **Band up / down is missing on the FDM-DUO.** rigdeck already computes band
+  jumps itself by setting the frequency, so it does not depend on it.
+
+The open question these notes are meant to inform: keep a single rigctld
+client and accept Hamlib's coverage of each radio, or give rigdeck a radio
+abstraction with native CAT drivers where Hamlib falls short (the FDM-DUO at
+least).
+
+## sdroxide in detail
+
+sdroxide 1.8.0 serves the rigctld protocol on port 4532 (Servers tab, off by
+default). It identifies itself to Hamlib as model 2 (NET rigctl).
+
+What its server reported:
+
+- **VFO mode:** `\chk_vfo` answers `0`, so commands take no VFO argument.
+- **Frequency range:** 1 kHz to 2 GHz.
+- **Default filter width per mode:** USB/LSB 2700 Hz, CW/CWR 500 Hz, AM/SAM
+  6000 Hz, FM 16000 Hz, PKTUSB/PKTLSB 3100 Hz.
+- **RIT / XIT range:** ±9999 Hz.
+- **Levels:** `AF`, `RF`, `SQL`, `MICGAIN`, `RFPOWER`, `NR` as 0 to 1 with six
+  decimals; `AGC` as Hamlib's number (0 off, 2 fast, 5 medium, 3 slow);
+  `STRENGTH` in dB relative to S9 (read-only).
+- **Functions:** `NB`, `NR`, `ANF`, `MUTE`.
+- **VFO operations:** `CPY`, `XCHG`, `BAND_UP`, `BAND_DOWN`, `TUNE`, `TOGGLE`.
+- **Split:** `s` / `S`, with the transmit frequency on `i` / `I` and the
+  transmit mode on `x` / `X`.
+- **Other reads that work:** `_` (returns `sdroxide 1.8.0`), `\get_powerstat`.
+
+What it refuses:
+
+- An unsupported level or function answers `RPRT -11`. This was the case for
+  the levels `PREAMP`, `ATT`, `IF`, `CWPITCH`, `KEYSPD`, `NOTCHF`, `NB`,
+  `COMP`, `SWR`, `ALC`, `RFPOWER_METER`, `MONITOR_GAIN`, `VOXGAIN`, `RAWSTR`,
+  and the functions `COMP`, `VOX`, `LOCK`, `TUNER`, `RIT`, `XIT`, `APF`, `MN`,
+  `MON`, `BC`.
+- An unsupported command answers `RPRT -1`: tuning step (`n`), antenna (`y`),
+  CTCSS (`c`), memory (`e`), repeater shift (`r`), repeater offset (`o`),
+  `\get_dcd`.
+- The `?` argument that lists valid tokens on a real rigctld (`l ?`, `u ?`)
+  is not supported.
+- `\send_voice_mem` is described in sdroxide's manual, but the server reports
+  `has_send_voice_mem=0`. Not tried.
+
+Notes from sdroxide's manual:
+
+- Every digital mode (FT8, FT4, PSK…) is reported as `PKTUSB`.
+- `RF` is the front-end gain behind the top bar's Gain slider; a radio with
+  no settable RX gain has no `RF` level.
+- `U NR 1` restores the NR engine and strength last used; the `NR` level sets
+  only the strength (a third, two thirds, 1).
+- "Allow clients to transmit" must be on for PTT and the voice keyer.
+
+## Yaesu FTX-1 in detail
+
+Syntax: two-letter mnemonic, fixed-width parameters, `;`. Most per-receiver
+commands take a first parameter `0` for the MAIN side and `1` for the SUB
+side. The read form is the mnemonic (plus that parameter where it exists)
+and `;`. Default 38400 bps 8N1 on the CAT-1 port. CAT needs MAIN firmware
+1.08 or later. Page numbers are those of the CAT manual.
+
+| Function | Command and format |
+|---|---|
+| Frequency | `FA014074000;` MAIN, `FB…;` SUB — 9 digits, Hz, 30 kHz to 470 MHz (p.16) |
+| Mode | `MD02;` = MAIN, USB. Codes: 1 LSB, 2 USB, 3 CW-U, 4 FM, 5 AM, 6 RTTY-L, 7 CW-L, 8 DATA-L, 9 RTTY-U, A DATA-FM, B FM-N, C DATA-U, D AM-N, E PSK, F DATA-FM-N, H C4FM-DN, I C4FM-VW (p.19) |
+| Filter width | `SH0017;` — index 00–23, 00 = mode default. `NA01;` narrow on (p.24, p.20) |
+| IF shift | `IS00+1000;` — 0 to ±1200 Hz in 20 Hz steps (p.17) |
+| VFO select | `VS0;` / `VS1;`. Swap `SV;`. Copy `AB;` (MAIN to SUB), `BA;`. Dual receive `FR00;` / `FR01;` |
+| Split | `ST0;` / `ST1;`; transmit side `FT0;` / `FT1;` (p.25, p.16) |
+| Clarifier (RIT/XIT) | On/off `CF00010000;` (RX on, TX off); offset `CF001+0500;`, 0–9999 Hz, shared by RX and TX (p.8) |
+| PTT | `TX1;` / `TX0;`; read answers 0, 1 or 2 (keyed from the radio). MOX `MX1;` |
+| Volume | `AG0128;` — 000–255 (p.6) |
+| RF gain | `RG0128;` — 000–255 (p.22) |
+| Squelch | `SQ0128;` — 000–255 (p.24) |
+| Mic gain | `MG050;` — 000–100 (p.19) |
+| RF power | `PC1xxx;` field head, `PC2xxx;` SPA-1 amplifier (p.21) |
+| AGC | `GT0n;` — 0 off, 1 fast, 2 mid, 3 slow, 4 auto; read may answer 4/5/6 for auto-fast/mid/slow (p.17) |
+| Preamp | `PA0n;` HF/50 (0 IPO, 1 AMP1, 2 AMP2), `PA1n;` VHF, `PA2n;` UHF (p.21) |
+| Attenuator | `RA00;` / `RA01;` (p.22) |
+| Noise blanker | `NL0nnn;` — 000 off, 001–010 level (p.21) |
+| Noise reduction | `RL0nn;` — 00 off, 01–10 level (p.23) |
+| Auto notch | `BC00;` / `BC01;` (p.7) |
+| Manual notch | On/off `BP00001;`; frequency `BP01150;` = 1500 Hz, 10–3200 Hz (p.7) |
+| Contour / APF | `CO` — contour on/off and frequency, APF on/off and frequency (p.8) |
+| S-meter | `SM0;` → `SM0nnn;`, 000–255 (p.24) |
+| Meters | `RMn;` — 3 COMP, 4 ALC, 5 PO, 6 SWR, 7 Id, 8 Vd; raw 000–255 (p.23) |
+| TX monitor | On/off `ML0001;`; level `ML1nnn;` 000–100 (p.19) |
+| Band | `BU0;` up, `BD0;` down. Direct `BS0nn;` — 00 1.8 MHz … 09 28, 10 50, 13 144, 14 430 (p.7) |
+| Tuning | `FN0;` normal, `FN1;` fine, `FN2;` fast. `EO00+0100;` = MAIN up 100 Hz. `UP;` / `DN;` |
+| Dial lock | `LK0;` / `LK1;` (p.18) |
+| Tuner | `AC001;` internal on, `AC003;` start tuning (p.6) |
+| Power | `PS0;` off (p.22) |
+| CW | Speed `KS020;` 4–60 WPM; pitch `KPnn;` = 300 + 10·n Hz; keyer `KR1;`; break-in `BI1;`, delay `SDnn;` |
+| CW memories | Write `KMn<text>;` (up to 50 characters); play `KY0n;`, stop `KY00;` |
+| VOX | `VX1;`; gain `VG050;`; delay `VDnn;` (p.26) |
+| Compressor | `PR02;` on, `PR01;` off (note 1/2, not 0/1); level `PL050;` (p.22) |
+| Voice memory | `PB0n;` plays message n and transmits; `PB00;` stops (p.21) |
+| Memories | Select `MC…;`; up/down `CH0;` / `CH1;`; VFO/memory `VM`; to memory `AM;`, from memory `MA;` |
+| Tone | Type `CT0n;`; tone number `CN`; repeater shift `OS0n;` (0 simplex, 1 plus, 2 minus, 3 auto) |
+| Status | `IF;` (MAIN) and `OI;` (SUB): 30 characters with frequency, clarifier, mode, VFO/memory, tone, shift. `RI0;` gives TX, Hi-SWR, tuning, scanning and squelch flags |
+| Identification | `ID;` → `ID0840;` |
+| Pushed updates | `AI1;` / `AI0;`, per port, off again after power-off (p.6) |
+
+Not on this radio, though common on other Yaesu models: `AN`, `NB`, `NR`,
+`RT`, `XT`, `RC`, `RU`, `RD`. There is no mute command; the nearest are
+`AG0000;` or the sub-band mute menu item `EX030115`.
+
+Doubtful points, to test on a radio:
+
+- `PS1;` (power on) is not documented in the manual revision that was read.
+- `BS` reportedly answered `?` on some firmware, according to a comment in
+  Hamlib.
+- The encoding of `PC` below 1 W on the field head: the manual prints `005`,
+  Hamlib sends `PC10.5;`.
+- Hamlib's comments say `ST1;` locks the SUB VFO in transmit on the firmware
+  it was tested with, and that the menu item `EX030601` (dial step) hung the
+  radio.
+
+Other commands of interest for a control surface: `SF` (assign the FUNC
+knob), `SS` (spectrum scope), `SC` (scan), `ZI` (CW zero-in), `QI` / `QR`
+(quick memory), `DA` (display brightness), `EX` (full menu access).
+
+## ELAD FDM-DUO in detail
+
+Syntax: two-letter mnemonic, parameters, `;`. Serial 8N1, default 38400 bps.
+A set command normally gives no reply. Page numbers are those of the user
+manual.
+
+The manual separates **real commands** from **compatibility commands**
+(section 6.3.3, pp. 68–73). The latter are TS-480 mnemonics kept so that
+Kenwood software does not fail: they can only be read, return a constant, and
+change nothing.
+
+Compatibility commands that do nothing: `AG`, `RG`, `PC`, `GT`, `PA`, `IS`,
+`KS`, `SD`, `VX`, `VG`, `VD`, `PR`, `PS`, `AI`, `BC`, `NL`, `FW`, `SH`, `SL`,
+`RM`, `CT`, `CN`, `TN`, `TO`, `TS`. `NB` and `NR` are read-only status.
+
+| Function | Command and format |
+|---|---|
+| Frequency | `FA00014074000;`, `FB…;` — 11 digits, Hz (p.47) |
+| Mode | `MDn;` — 1 LSB, 2 USB, 3 CW, 4 FM, 5 AM, 7 CWR. Per-VFO reads `MA;`, `MB;` (pp.51–52) |
+| Filter width | `RFmnn;`, read `RFm;` — m is the mode code, nn a table index (p.57) |
+| VFO select | `FR0;` A, `FR1;` B, `FR2;` memory mode (p.48) |
+| Copy VFO | `VE1;` copies the active VFO to the other and switches; `VE2;` copies the other into the active one (p.65) |
+| VFO tracking | `TM0;` / `TM1;` (p.63) |
+| Split | `SP0;` off, `SP1;` remote split, `SP2;` stand-alone split (p.61) |
+| RIT | On/off `RT0;` / `RT1;`; offset `RV+00120;`; clear `RC;`; step `RNn;` (pp.56, 58) |
+| PTT | `TX0;` or `TX1;` transmit, `TX2;` tune carrier, `RX;` receive. No read form: use `IF;` or `GI;` (pp.59, 65) |
+| Volume | `VMnnn;` — 000–015 by 1, then 020–100 by 5. Aux volume `VAnnn;` (pp.65–66) |
+| Manual gain | `GC1;` then `GS1nnn;`, 000–010 (pp.48–49) |
+| Squelch | `SQ0nnn;` — 000 off to 010 (p.61) |
+| Mic gain | `MGnnn;` — 026 = −12 dB, 050 = 0 dB, 074 = +12 dB (p.52) |
+| RF power | `TQnnnn;` in mW, 0100–5000, 0000 = max. Coarse `TPn;` (pp.63–64) |
+| AGC | `GC0;` AGC on; speed `GS0nnn;` 0 slow, 1 medium, 2 fast; threshold `THnn;` (pp.48–49, 63) |
+| Attenuator | `AT0;` / `AT1;` (p.43) |
+| Noise blanker | `NK0nnn;` — 000 off, 001–010 level (p.54) |
+| Noise reduction | `NC0nnn;` — 000 off, 001–010 level (p.54) |
+| Auto notch | `NO0nnn;` — 000 off, 001–002 (p.54) |
+| S-meter | `SM0;` → `SM0nnnn;`: 0 = S0, 11 = S9, 22 = S9+60. RSSI `RI;` (pp.57, 60) |
+| TX meters | Forward power `FP;`, reflected `RP;`, SWR `WR;` (pp.48, 58, 67) |
+| Tuning step | `SIn;` — index into 1 Hz … 1 MHz. Snap to step `SA0;` / `SA1;` (p.59) |
+| Tune | `TX2;`, with tune power `TLnn;` and timeout `TUnnn;` |
+| CW | Speed `CSpdddttt;` (5–90 WPM); pitch `PInnnn;` (0–1000 Hz); release delay `CDnnnn;` |
+| CW memories | Write `CMii<32 characters>;`; send `SW0nn1;`; stop `SW0000;` (pp.45, 61) |
+| Compressor | `CG0nnn;` — 000 off, 001–010 (p.44) |
+| Memories | Select `MCpnn;` (channels 0–199); read `MR`; write `MW` (pp.52–53) |
+| Status | `IF;` (38 characters) or the compact `GI;` (pp.49–50) |
+| Identification | `ID;` → `ID020;` (the TS-480's); serial `SN;`; firmware `VSx;` |
+
+`RF` filter width indexes:
+
+- LSB/USB: 00–15 = 1600–3100 Hz by 100 Hz; 16 = 4000; 17 = 5000; 18 = 6000;
+  19–21 = DATA 300 / 600 / 1000.
+- CW/CWR: 11 = 100; 12 = 300; 13 = 500; 14 = 1000; 15 = 1500; 16 = 2600.
+- AM: 00–07 = 2500–6000 Hz by 500 Hz.
+- FM: 00 voice narrow; 01 voice wide; 02 data.
+
+Not available by CAT on this radio: IF shift, VFO swap, XIT, preamp, manual
+notch, RX mute, band up/down, dial lock, power on/off, VOX, voice memory,
+CTCSS, pushed updates, VFO up/down steps.
+
+Doubtful points, to test on a radio:
+
+- `SI` is documented with a single character for a 24-entry list; the
+  encoding above index 9 is not given.
+- `FT` has the same description as `FR` in the manual; whether it engages
+  split as on a TS-480 is unknown. Use `SP`.
+- The CW release delay is 0–1000 ms in the command table and 0–9000 ms in the
+  menu description.
+- Firmware older than the 2024 manual may lack some commands.
+
+Commands to avoid: `DF15214;` (factory reset), `SE1;` (service mode, CAT
+stops answering), `UU15214;` (firmware-update mode), `BRn;` (changes the
+baud rate).
+
+Other commands of interest for a control surface: `TI` (TX audio input),
+`TE` (TX inhibit), `TV` (what the display shows in TX), `FF4nn;` / `FF5nn;`
+(assign the F4/F5 keys), `LB` (backlight colour).
+
+## Sources and confidence
+
+- **sdroxide:** queried on a running sdroxide 1.8.0. Every read command
+  listed was answered by it. Of the set commands, only those rigdeck uses
+  were exercised: `F`, `M`, `L AF`, `L RF`, `U MUTE`. The rest come from the
+  rigctld section of sdroxide's manual.
+- **Hamlib:** capability lists from `rigctl -m 1051 -u` and
+  `rigctl -m 33001 -u`, Hamlib 4.7.2.
+- **FTX-1:** Yaesu "FTX-1 CAT Operation Reference Manual", revision 2507-B,
+  read from a mirror copy (manuals.plus), not from yaesu.com. Hamlib's
+  backend cites the later revision 2508-C, which was not read. Cross-checked
+  against Hamlib's `rigs/yaesu/ftx1/` sources.
+- **FDM-DUO:** ELAD "FDM-DUO User Manual" rev. 2.13 (09/2024), chapter 6,
+  from eladit.com. Cross-checked against Hamlib's `rigs/elad/fdm_duo.c`.
