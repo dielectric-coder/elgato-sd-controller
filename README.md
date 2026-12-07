@@ -160,18 +160,22 @@ connection.
 | Dial 3 | Filter width | Back to the mode's default width |
 | Dial 4 | RF gain | — |
 
-The keys select the mode. Each key holds a group of related modes, shown one
+The upper keys select the mode. Each key holds a group of related modes, shown one
 over the other: a first press recalls the mode last used in the group, and
 further presses step through the group. The key of the current mode is
 highlighted, and on every key the mode it stands for is drawn larger.
 
-| Key | Modes | Sent to the rig |
+| Key | Choices | Sent to the rig |
 |---|---|---|
 | 1 | LSB / USB | `LSB`, `USB` |
 | 2 | CWL / CWU | `CWR`, `CW` |
 | 3 | AM / SAM | `AM`, `SAM` |
 | 4 | WFM / NFM | `WFM`, `FM` |
-| 5 to 8 | unused | |
+| 5 | VFO A / VFO B | `VFOA`, `VFOB` |
+| 6 to 8 | unused | |
+
+Key 5, the first of the lower row, switches between the two VFOs and shows
+which one is in use. It is dimmed when the rig does not report its VFO.
 
 sdroxide answers `CW` for both CW sidebands; the key then keeps showing the
 sideband that was chosen.

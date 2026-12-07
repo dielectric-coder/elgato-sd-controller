@@ -88,6 +88,16 @@ impl RigCtl {
         self.set(&format!("M{} {mode} {passband}", self.vfo))
     }
 
+    /// Returns the name of the current VFO, such as `VFOA`.
+    pub fn get_vfo(&mut self) -> Result<String> {
+        // These two commands never take a VFO argument, even in VFO mode.
+        Ok(self.get("v", 1)?.remove(0))
+    }
+
+    pub fn set_vfo(&mut self, vfo: &str) -> Result<()> {
+        self.set(&format!("V {vfo}"))
+    }
+
     pub fn get_level(&mut self, level: &str) -> Result<f64> {
         let lines = self.get(&format!("l{} {level}", self.vfo), 1)?;
         parse_f64(&lines[0])
@@ -172,12 +182,13 @@ mod tests {
             let mut freq = 14_074_000u64;
             let mut mode = ("USB".to_string(), 2400i64);
             let mut muted = false;
+            let mut vfo = "VFOA".to_string();
             for line in BufReader::new(stream).lines() {
                 let line = line.unwrap();
                 let mut words: Vec<&str> = line.split_whitespace().collect();
                 if vfo_mode && words.get(1) == Some(&"currVFO") {
                     words.remove(1);
-                } else if vfo_mode && words[0] != "\\chk_vfo" {
+                } else if vfo_mode && !["\\chk_vfo", "v", "V"].contains(&words[0]) {
                     writeln!(out, "RPRT -1").unwrap();
                     continue;
                 }
@@ -191,6 +202,11 @@ mod tests {
                     ["m"] => format!("{}\n{}", mode.0, mode.1),
                     ["M", m, pb] => {
                         mode = (m.to_string(), pb.parse().unwrap());
+                        "RPRT 0".into()
+                    }
+                    ["v"] => vfo.clone(),
+                    ["V", name] => {
+                        vfo = name.to_string();
                         "RPRT 0".into()
                     }
                     ["l", "AF"] => "0.500".into(),
@@ -224,6 +240,10 @@ mod tests {
         assert_eq!(rig.get_level("STRENGTH").unwrap(), -13.0);
         rig.set_level("AF", 0.25).unwrap();
 
+        assert_eq!(rig.get_vfo().unwrap(), "VFOA");
+        rig.set_vfo("VFOB").unwrap();
+        assert_eq!(rig.get_vfo().unwrap(), "VFOB");
+
         assert!(!rig.get_func("MUTE").unwrap());
         rig.set_func("MUTE", true).unwrap();
         assert!(rig.get_func("MUTE").unwrap());
@@ -243,6 +263,8 @@ mod tests {
         assert_eq!(rig.get_freq().unwrap(), 14_074_000);
         rig.set_mode("LSB", 0).unwrap();
         assert_eq!(rig.get_mode().unwrap(), ("LSB".to_string(), 0));
+        rig.set_vfo("VFOB").unwrap();
+        assert_eq!(rig.get_vfo().unwrap(), "VFOB");
     }
 
     #[test]

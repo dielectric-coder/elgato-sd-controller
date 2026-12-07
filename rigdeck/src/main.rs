@@ -29,6 +29,10 @@ const DIAL_VOLUME: u8 = 1;
 const DIAL_FILTER: u8 = 2;
 const DIAL_RF_GAIN: u8 = 3;
 
+/// Key that switches between the two VFOs: the first of the lower row.
+const KEY_VFO: u8 = 4;
+const VFOS: [(&str, &str); 2] = [("VFO A", "VFOA"), ("VFO B", "VFOB")];
+
 /// Change of volume or RF gain per dial step.
 const LEVEL_STEP: f32 = 0.02;
 const MAX_PASSBAND: i64 = 250_000;
@@ -67,6 +71,7 @@ fn parse_args() -> Result<Option<Args>, String> {
 /// When each locally changed value was last touched.
 #[derive(Default)]
 struct Touched {
+    vfo: Option<Instant>,
     freq: Option<Instant>,
     mode: Option<Instant>,
     af: Option<Instant>,
@@ -107,6 +112,9 @@ impl App {
         let reported = &self.reported;
         self.rig.connected = reported.connected;
         self.rig.strength = reported.strength;
+        if !held(self.touched.vfo) {
+            self.rig.vfo.clone_from(&reported.vfo);
+        }
         if !held(self.touched.freq) {
             self.rig.freq = reported.freq;
         }
@@ -188,6 +196,14 @@ impl App {
                 self.send(Cmd::Rf(self.rig.rf));
             }
 
+            // An empty name means the rig does not report its VFO.
+            Event::KeyDown(KEY_VFO) if !self.rig.vfo.is_empty() => {
+                let vfo = if self.rig.vfo == VFOS[0].1 { VFOS[1].1 } else { VFOS[0].1 };
+                self.rig.vfo = vfo.to_string();
+                self.touched.vfo = Some(Instant::now());
+                self.send(Cmd::Vfo(vfo.to_string()));
+            }
+
             Event::KeyDown(key) if (key as usize) < GROUPS.len() => {
                 // Passband 0 asks the rig for the new mode's default width.
                 if let Some(mode) = self.mode_keys.press(key as usize, &self.rig.mode) {
@@ -211,6 +227,12 @@ impl App {
             });
             keys[key] = KeyFace { lines: lines.collect(), active: connected && current == Some(key) };
         }
+        let lines = VFOS.iter().map(|&(label, name)| KeyLine {
+            label: label.to_string(),
+            enabled: connected && !self.rig.vfo.is_empty(),
+            selected: connected && self.rig.vfo == name,
+        });
+        keys[KEY_VFO as usize] = KeyFace { lines: lines.collect(), active: false };
         View { rig: &self.rig, addr, step: STEPS[self.step], keys }
     }
 }

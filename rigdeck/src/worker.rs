@@ -19,6 +19,9 @@ const RETRY: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RigState {
     pub connected: bool,
+    /// Name of the current VFO, such as `VFOA`; empty when the rig does not
+    /// report it.
+    pub vfo: String,
     pub freq: u64,
     pub mode: String,
     /// Passband width in Hz; 0 when unknown.
@@ -34,6 +37,7 @@ pub struct RigState {
 
 #[derive(Debug, Clone)]
 pub enum Cmd {
+    Vfo(String),
     Freq(u64),
     /// A passband of 0 asks for the rig's default width.
     Mode { mode: String, passband: i64 },
@@ -135,7 +139,8 @@ fn session(rig: &mut RigCtl, cmds: &Receiver<Cmd>, states: &Sender<RigState>, st
             pending.push(cmd);
         }
         match pending.apply(rig, state) {
-            // A mode change can move the passband: read it back right away.
+            // A new VFO or mode changes other values: read them back right
+            // away.
             Ok(true) => {
                 next_fast = Instant::now();
                 next_slow = next_fast;
@@ -162,6 +167,9 @@ impl Poller {
         }
         if !slow {
             return Ok(());
+        }
+        if let Some(vfo) = self.read("VFO", |r| r.get_vfo(), rig)? {
+            state.vfo = vfo;
         }
         if let Some((mode, passband)) = self.read("mode", |r| r.get_mode(), rig)? {
             state.mode = mode;
@@ -203,6 +211,7 @@ impl Poller {
 /// Commands waiting to be sent, keeping only the latest of each kind.
 #[derive(Default)]
 struct Pending {
+    vfo: Option<String>,
     freq: Option<u64>,
     mode: Option<(String, i64)>,
     af: Option<f32>,
@@ -213,6 +222,7 @@ struct Pending {
 impl Pending {
     fn push(&mut self, cmd: Cmd) {
         match cmd {
+            Cmd::Vfo(vfo) => self.vfo = Some(vfo),
             Cmd::Freq(hz) => self.freq = Some(hz),
             Cmd::Mode { mode, passband } => self.mode = Some((mode, passband)),
             Cmd::Af(v) => self.af = Some(v),
@@ -221,9 +231,17 @@ impl Pending {
         }
     }
 
-    /// Sends the commands. Returns whether the mode was changed.
+    /// Sends the commands. Returns whether the whole state should be read
+    /// back at once, because the VFO or the mode was changed.
     fn apply(self, rig: &mut RigCtl, state: &mut RigState) -> rigctl::Result<bool> {
-        let mut mode_changed = false;
+        let mut refresh = false;
+        // The VFO goes first: the other commands are meant for the new one.
+        if let Some(vfo) = self.vfo
+            && accepted("select the VFO", rig.set_vfo(&vfo))?
+        {
+            state.vfo = vfo;
+            refresh = true;
+        }
         if let Some(hz) = self.freq
             && accepted("set the frequency", rig.set_freq(hz))?
         {
@@ -234,7 +252,7 @@ impl Pending {
         {
             state.mode = mode;
             state.passband = passband;
-            mode_changed = true;
+            refresh = true;
         }
         if let Some(v) = self.af
             && accepted("set the volume", rig.set_level("AF", v as f64))?
@@ -251,7 +269,7 @@ impl Pending {
         {
             state.mute = on;
         }
-        Ok(mode_changed)
+        Ok(refresh)
     }
 }
 
