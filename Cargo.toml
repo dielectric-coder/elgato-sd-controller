@@ -1,3 +1,6 @@
+[workspace]
+members = ["rigdeck"]
+
 [package]
 name = "elgato-sd-controller"
 version = "0.1.0"

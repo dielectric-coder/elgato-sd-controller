@@ -14,6 +14,10 @@ It supports:
 
 Only the Stream Deck Plus (USB ID `0fd9:0084`) is supported.
 
+The repository also holds **rigdeck**, an application built on the library
+that turns the Stream Deck Plus into a control surface for a radio. It is
+described [below](#rigdeck-radio-control).
+
 ## Requirements
 
 - Linux with the `hidraw` kernel interface.
@@ -117,6 +121,53 @@ The demo gives each key its own colour and reacts to input: a held key turns
 white, each dial changes the colour of its zone of the touch strip, and the
 leftmost dial also sets the brightness. Every event is printed. Pass a number
 of seconds to make it stop by itself, as in `cargo run --example demo 30`.
+
+## rigdeck: radio control
+
+`rigdeck` controls a radio from the Stream Deck Plus. It talks to the radio
+through the network protocol of [Hamlib](https://hamlib.github.io/)'s
+`rigctld`, written in plain Rust: it does not link to the Hamlib library.
+
+```bash
+cargo run -p rigdeck
+```
+
+| Option | Purpose |
+|---|---|
+| `--rig HOST:PORT` | Server to control. Default: `127.0.0.1:4532`. |
+| `--font FILE` | TrueType or OpenType font for the display. Default: the system's bold sans-serif font, found with `fc-match`. |
+
+If the radio cannot be reached, the touch strip shows **NO RIG** and rigdeck
+retries every two seconds; it also reconnects by itself after a lost
+connection.
+
+### Radios
+
+- **sdroxide** — the first supported radio. It serves the rigctld protocol
+  itself: turn on the Hamlib rigctld server on its **Servers** tab (port 4532,
+  off by default), then start rigdeck.
+- **Any radio Hamlib supports** — start Hamlib's own daemon next to rigdeck,
+  with the radio's model number and port, for instance
+  `rigctld -m 3073 -r /dev/ttyUSB0`. This path has only been tried with
+  Hamlib's dummy radio (`rigctld -m 1`), not with real hardware.
+
+### Controls
+
+| Control | Turn | Push |
+|---|---|---|
+| Dial 1 | Tune, by the current step | Next step: 10 Hz, 100 Hz, 1 kHz, 10 kHz, 100 kHz |
+| Dial 2 | Volume | Mute on or off |
+| Dial 3 | Filter width | Back to the mode's default width |
+| Dial 4 | RF gain | — |
+
+The six first keys select the mode: LSB, USB, CW, AM, FM and DATA (Hamlib's
+`PKTUSB`). The key of the current mode is highlighted. The last two keys,
+**BAND -** and **BAND +**, jump to the neighbouring amateur band and show
+which one that is; rigdeck returns to the last frequency used on a band
+during the session.
+
+The touch strip shows, above each dial: the frequency and tuning step, the
+volume, the mode and filter width, and the S-meter with the RF gain.
 
 ## Protocol notes
 

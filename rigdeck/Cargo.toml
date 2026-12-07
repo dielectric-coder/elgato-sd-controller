@@ -1,0 +1,11 @@
+[package]
+name = "rigdeck"
+version = "0.1.0"
+edition = "2024"
+description = "Control a radio from a Stream Deck Plus, through Hamlib's rigctld protocol"
+license = "MIT"
+
+[dependencies]
+elgato-sd-controller = { path = ".." }
+image = { version = "0.25", default-features = false }
+ab_glyph = "0.2"
