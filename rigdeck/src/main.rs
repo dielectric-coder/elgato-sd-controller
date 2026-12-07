@@ -211,12 +211,7 @@ impl App {
             });
             keys[key] = KeyFace { lines: lines.collect(), active: connected && current == Some(key) };
         }
-        // Show the key's name for the mode when it has one: CWL rather than CWR.
-        let mode_label = match current {
-            Some(group) => self.mode_keys.shown(group).label,
-            None => self.rig.mode.as_str(),
-        };
-        View { rig: &self.rig, addr, step: STEPS[self.step], mode_label, keys }
+        View { rig: &self.rig, addr, step: STEPS[self.step], keys }
     }
 }
 

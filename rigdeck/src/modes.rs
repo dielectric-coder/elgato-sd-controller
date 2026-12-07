@@ -18,23 +18,14 @@ const fn on(label: &'static str, mode: &'static str) -> Variant {
     Variant { label, mode: Some(mode) }
 }
 
-const fn off(label: &'static str) -> Variant {
-    Variant { label, mode: None }
-}
-
 /// The mode keys, in key order.
 ///
-/// DRM, RADE and packet are modes of sdroxide that its rigctld server
-/// neither accepts nor reports, so they cannot be selected yet. NFM is
-/// narrow FM, which the rigctld protocol calls `FM`.
+/// NFM is narrow FM, which the rigctld protocol calls `FM`.
 pub const GROUPS: &[Group] = &[
     Group { variants: &[on("LSB", "LSB"), on("USB", "USB")] },
     Group { variants: &[on("CWL", "CWR"), on("CWU", "CW")] },
     Group { variants: &[on("AM", "AM"), on("SAM", "SAM")] },
     Group { variants: &[on("WFM", "WFM"), on("NFM", "FM")] },
-    Group { variants: &[on("DATAL", "PKTLSB"), on("DATAU", "PKTUSB")] },
-    Group { variants: &[off("DRM"), off("RADE")] },
-    Group { variants: &[off("PKTHF"), off("PKT")] },
 ];
 
 impl Group {
@@ -74,6 +65,7 @@ impl ModeKeys {
     }
 
     /// The variant a key currently stands for.
+    #[cfg(test)]
     pub fn shown(&self, group: usize) -> &'static Variant {
         &GROUPS[group].variants[self.chosen[group]]
     }
@@ -133,14 +125,12 @@ mod tests {
     const SSB: usize = 0;
     const CW: usize = 1;
     const FM: usize = 3;
-    const DATA: usize = 4;
-    const DRM: usize = 5;
 
     #[test]
     fn finds_the_group_of_a_mode() {
         assert_eq!(group_of("USB"), Some(SSB));
         assert_eq!(group_of("CWR"), Some(CW));
-        assert_eq!(group_of("PKTLSB"), Some(DATA));
+        assert_eq!(group_of("PKTLSB"), None);
         assert_eq!(group_of("FM"), Some(FM));
         assert_eq!(group_of("WFM"), Some(FM));
         assert_eq!(group_of("RTTY"), None);
@@ -225,11 +215,5 @@ mod tests {
         keys.observe("FM");
         assert_eq!(keys.shown(FM).label, "NFM");
         assert_eq!(keys.shown_index(FM), 1);
-    }
-
-    #[test]
-    fn a_group_with_nothing_selectable_does_nothing() {
-        let mut keys = ModeKeys::new();
-        assert_eq!(keys.press(DRM, "USB"), None);
     }
 }

@@ -55,8 +55,6 @@ pub struct View<'a> {
     pub addr: &'a str,
     /// Tuning step in Hz.
     pub step: u64,
-    /// Name of the current mode, as shown on the touch strip.
-    pub mode_label: &'a str,
     pub keys: [KeyFace; KEY_COUNT],
 }
 
@@ -139,8 +137,8 @@ impl Ui {
                 self.text(&mut img, &format!("step {}", format_hz(view.step)), 18.0, 190.0, 100.0, 80.0, GREY);
             }
             1 => {
-                self.text(&mut img, "VOLUME", 18.0, 190.0, 100.0, 20.0, GREY);
-                bar(&mut img, 20, 40, 160, 16, rig.af, if rig.mute { DARK } else { GREEN });
+                self.text(&mut img, "VOLUME", 30.0, 190.0, 100.0, 22.0, WHITE);
+                bar(&mut img, 20, 44, 160, 10, rig.af, if rig.mute { DARK } else { GREEN });
                 if rig.mute {
                     self.text(&mut img, "MUTE", 26.0, 190.0, 100.0, 78.0, RED);
                 } else {
@@ -148,9 +146,9 @@ impl Ui {
                 }
             }
             2 => {
-                self.text(&mut img, view.mode_label, 38.0, 190.0, 100.0, 36.0, WHITE);
-                let width = if rig.passband > 0 { format_hz(rig.passband as u64) } else { "filter --".into() };
-                self.text(&mut img, &width, 20.0, 190.0, 100.0, 78.0, GREY);
+                self.text(&mut img, "IF WIDTH", 30.0, 190.0, 100.0, 22.0, WHITE);
+                let width = if rig.passband > 0 { format_hz(rig.passband as u64) } else { "--".into() };
+                self.text(&mut img, &width, 26.0, 190.0, 100.0, 78.0, WHITE);
             }
             _ => {
                 let over = rig.strength > 0;
@@ -222,7 +220,7 @@ fn zone_content(zone: usize, view: &View) -> String {
     match zone {
         0 => format!("{} {}", rig.freq, view.step),
         1 => format!("{} {}", percent(rig.af), rig.mute),
-        2 => format!("{} {}", view.mode_label, rig.passband),
+        2 => rig.passband.to_string(),
         _ => format!("{} {}", rig.strength, percent(rig.rf)),
     }
 }

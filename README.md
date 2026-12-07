@@ -171,18 +171,14 @@ highlighted, and on every key the mode it stands for is drawn larger.
 | 2 | CWL / CWU | `CWR`, `CW` |
 | 3 | AM / SAM | `AM`, `SAM` |
 | 4 | WFM / NFM | `WFM`, `FM` |
-| 5 | DATAL / DATAU | `PKTLSB`, `PKTUSB` |
-| 6 | DRM / RADE | cannot be selected |
-| 7 | PKTHF / PKT | cannot be selected |
-| 8 | unused | |
+| 5 to 8 | unused | |
 
-DRM, RADE and packet are modes of sdroxide that its rigctld server does not
-accept, so their keys are dimmed and do nothing for now. sdroxide also answers
-`CW` for both CW sidebands; the key then keeps showing the sideband that was
-chosen.
+sdroxide answers `CW` for both CW sidebands; the key then keeps showing the
+sideband that was chosen.
 
 The touch strip shows, above each dial: the frequency and tuning step, the
-volume, the mode and filter width, and the S-meter with the RF gain.
+volume, the IF filter width, and the S-meter with the RF gain. The mode is
+shown on the keys only.
 
 ## Protocol notes
 
