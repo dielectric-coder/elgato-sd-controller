@@ -1,0 +1,19 @@
+[package]
+name = "elgato-sd-controller"
+version = "0.1.0"
+edition = "2024"
+description = "Direct hidraw driver for the Elgato Stream Deck Plus (Linux)"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["image"]
+# Helpers that resize and JPEG-encode images before sending them.
+image = ["dep:image"]
+
+[dependencies]
+libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
+
+[[example]]
+name = "demo"
+required-features = ["image"]
