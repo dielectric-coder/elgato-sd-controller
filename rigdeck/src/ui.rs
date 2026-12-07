@@ -134,7 +134,7 @@ impl Ui {
         match zone {
             0 => {
                 self.text(&mut img, &format_freq(rig.freq), 40.0, 190.0, 100.0, 38.0, AMBER);
-                self.text(&mut img, &format!("step {}", format_hz(view.step)), 18.0, 190.0, 100.0, 80.0, GREY);
+                self.text(&mut img, &format!("step {}", format_hz(view.step)), 26.0, 190.0, 100.0, 78.0, WHITE);
             }
             1 => {
                 self.text(&mut img, "VOLUME", 30.0, 190.0, 100.0, 22.0, WHITE);
@@ -154,7 +154,7 @@ impl Ui {
                 let over = rig.strength > 0;
                 self.text(&mut img, &s_meter(rig.strength), 30.0, 190.0, 100.0, 22.0, if over { RED } else { WHITE });
                 bar(&mut img, 20, 44, 160, 10, strength_fraction(rig.strength), if over { RED } else { GREEN });
-                self.text(&mut img, &format!("RF gain {}", percent(rig.rf)), 18.0, 190.0, 100.0, 80.0, GREY);
+                self.text(&mut img, &format!("RF gain {}", percent(rig.rf)), 26.0, 190.0, 100.0, 78.0, WHITE);
             }
         }
         img
