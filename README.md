@@ -134,11 +134,9 @@ or tested on its own.
 
 The protocol was worked out against a real Stream Deck Plus: key, dial and
 touch reports were captured from it, and key images, touch strip images and
-brightness changes were confirmed on its screen. Key numbering and the sign
-of dial rotation were checked the same way.
-
-The long-press touch gesture comes from the layout used by other open-source
-drivers and has not been confirmed on hardware here.
+brightness changes were confirmed on its screen. Key numbering, the sign of
+dial rotation and the three touch gestures (tap, long press, drag) were
+checked the same way.
 
 ## License
 
