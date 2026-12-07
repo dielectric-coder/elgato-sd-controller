@@ -164,6 +164,20 @@ What it refuses:
 - `\send_voice_mem` is described in sdroxide's manual, but the server reports
   `has_send_voice_mem=0`. Not tried.
 
+Mode selection, tried with `M <mode> 0` on the running server:
+
+- Accepted and read back as sent: `CW` (500 Hz), `SAM` (10000), `WFM`
+  (192000), `FM` (16000), `PKTLSB` (3000), `PKTUSB` (3000).
+- `CWR` is accepted but reads back as `CW`: sdroxide has a single CW mode.
+- `PKTFM` is accepted but reads back as `FM`.
+- Refused with `RPRT -1`: `DRM`, `HD`, `HDRADIO`, `RADE`, `FREEDV`, `PKT`,
+  `PACKET`, `DD`, `C4FM`. sdroxide has HD Radio, DRM, FreeDV and packet
+  modes of its own, but its rigctld server cannot select them.
+- Its TCI server (port 50001) announces
+  `modulations_list:lsb,usb,cw,am,sam,nfm,wfm,digu,digl,dsb`, so TCI does not
+  reach those modes either.
+- A mode read just after a set can still return the old mode for a moment.
+
 Notes from sdroxide's manual:
 
 - Every digital mode (FT8, FT4, PSK…) is reported as `PKTUSB`.

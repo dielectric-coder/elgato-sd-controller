@@ -1,7 +1,7 @@
 //! Controls a radio from a Stream Deck Plus, through a rigctld-compatible
 //! server such as Hamlib's `rigctld` or the one built into sdroxide.
 
-mod bands;
+mod modes;
 mod rigctl;
 mod ui;
 mod worker;
@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use elgato_sd_controller::{Event, StreamDeckPlus};
 
-use bands::{BANDS, band_above, band_below, band_of};
-use ui::{KeyFace, Ui, View};
+use modes::{GROUPS, ModeKeys, group_of};
+use ui::{KeyFace, KeyLine, Ui, View};
 use worker::{Cmd, RigState};
 
 const DEFAULT_RIG: &str = "127.0.0.1:4532";
@@ -24,12 +24,6 @@ const DEFAULT_RIG: &str = "127.0.0.1:4532";
 const STEPS: [u64; 5] = [10, 100, 1_000, 10_000, 100_000];
 const DEFAULT_STEP: usize = 1;
 
-/// Key label and rigctl mode name of the six mode keys.
-const MODES: [(&str, &str); 6] =
-    [("LSB", "LSB"), ("USB", "USB"), ("CW", "CW"), ("AM", "AM"), ("FM", "FM"), ("DATA", "PKTUSB")];
-const KEY_BAND_DOWN: u8 = 6;
-const KEY_BAND_UP: u8 = 7;
-
 const DIAL_TUNE: u8 = 0;
 const DIAL_VOLUME: u8 = 1;
 const DIAL_FILTER: u8 = 2;
@@ -37,7 +31,7 @@ const DIAL_RF_GAIN: u8 = 3;
 
 /// Change of volume or RF gain per dial step.
 const LEVEL_STEP: f32 = 0.02;
-const MAX_PASSBAND: i64 = 20_000;
+const MAX_PASSBAND: i64 = 250_000;
 
 /// After a local change, how long the rig's own reports of that value are
 /// ignored, so the display does not jump back while the change is in flight.
@@ -91,8 +85,7 @@ struct App {
     reported: RigState,
     touched: Touched,
     step: usize,
-    /// Last frequency used on each band.
-    band_memory: Vec<Option<u64>>,
+    mode_keys: ModeKeys,
     cmds: Sender<Cmd>,
 }
 
@@ -103,7 +96,7 @@ impl App {
             reported: RigState::default(),
             touched: Touched::default(),
             step: DEFAULT_STEP,
-            band_memory: vec![None; BANDS.len()],
+            mode_keys: ModeKeys::new(),
             cmds,
         }
     }
@@ -130,6 +123,9 @@ impl App {
         if !held(self.touched.mute) {
             self.rig.mute = reported.mute;
         }
+        if reported.connected {
+            self.mode_keys.observe(&reported.mode);
+        }
     }
 
     fn send(&self, cmd: Cmd) {
@@ -148,14 +144,6 @@ impl App {
         self.rig.passband = passband;
         self.touched.mode = Some(Instant::now());
         self.send(Cmd::Mode { mode, passband });
-    }
-
-    fn jump_to_band(&mut self, target: Option<usize>) {
-        let Some(target) = target else { return };
-        if let Some(current) = band_of(self.rig.freq) {
-            self.band_memory[current] = Some(self.rig.freq);
-        }
-        self.set_freq(self.band_memory[target].unwrap_or(BANDS[target].default));
     }
 
     fn handle(&mut self, event: Event) {
@@ -182,7 +170,11 @@ impl App {
             }
 
             Event::DialRotate { dial: DIAL_FILTER, delta } if self.rig.passband > 0 => {
-                let unit = if self.rig.mode.starts_with("CW") { 50 } else { 100 };
+                let unit = match self.rig.passband {
+                    _ if self.rig.mode.starts_with("CW") => 50,
+                    wide if wide > 20_000 => 1000,
+                    _ => 100,
+                };
                 let on_grid = (self.rig.passband + unit / 2) / unit * unit;
                 let passband = (on_grid + delta as i64 * unit).clamp(unit, MAX_PASSBAND);
                 self.set_mode(self.rig.mode.clone(), passband);
@@ -196,10 +188,11 @@ impl App {
                 self.send(Cmd::Rf(self.rig.rf));
             }
 
-            Event::KeyDown(KEY_BAND_DOWN) => self.jump_to_band(band_below(self.rig.freq)),
-            Event::KeyDown(KEY_BAND_UP) => self.jump_to_band(band_above(self.rig.freq)),
-            Event::KeyDown(key) if (key as usize) < MODES.len() => {
-                self.set_mode(MODES[key as usize].1.to_string(), 0);
+            Event::KeyDown(key) if (key as usize) < GROUPS.len() => {
+                // Passband 0 asks the rig for the new mode's default width.
+                if let Some(mode) = self.mode_keys.press(key as usize, &self.rig.mode) {
+                    self.set_mode(mode.to_string(), 0);
+                }
             }
             _ => {}
         }
@@ -207,20 +200,23 @@ impl App {
 
     fn view<'a>(&'a self, addr: &'a str) -> View<'a> {
         let connected = self.rig.connected;
-        let band_name = |index: Option<usize>| match index {
-            Some(i) if connected => BANDS[i].name.to_string(),
-            _ => "--".to_string(),
-        };
+        let current = group_of(&self.rig.mode);
         let mut keys: [KeyFace; 8] = Default::default();
-        for (key, (label, mode)) in MODES.iter().enumerate() {
-            keys[key] =
-                KeyFace { caption: String::new(), label: label.to_string(), active: connected && self.rig.mode == *mode };
+        for (key, group) in GROUPS.iter().enumerate() {
+            let chosen = self.mode_keys.shown_index(key);
+            let lines = group.variants.iter().enumerate().map(|(i, variant)| KeyLine {
+                label: variant.label.to_string(),
+                enabled: variant.mode.is_some(),
+                selected: variant.mode.is_some() && i == chosen,
+            });
+            keys[key] = KeyFace { lines: lines.collect(), active: connected && current == Some(key) };
         }
-        keys[KEY_BAND_DOWN as usize] =
-            KeyFace { caption: "BAND -".into(), label: band_name(band_below(self.rig.freq)), active: false };
-        keys[KEY_BAND_UP as usize] =
-            KeyFace { caption: "BAND +".into(), label: band_name(band_above(self.rig.freq)), active: false };
-        View { rig: &self.rig, addr, step: STEPS[self.step], keys }
+        // Show the key's name for the mode when it has one: CWL rather than CWR.
+        let mode_label = match current {
+            Some(group) => self.mode_keys.shown(group).label,
+            None => self.rig.mode.as_str(),
+        };
+        View { rig: &self.rig, addr, step: STEPS[self.step], mode_label, keys }
     }
 }
 

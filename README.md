@@ -160,11 +160,26 @@ connection.
 | Dial 3 | Filter width | Back to the mode's default width |
 | Dial 4 | RF gain | — |
 
-The six first keys select the mode: LSB, USB, CW, AM, FM and DATA (Hamlib's
-`PKTUSB`). The key of the current mode is highlighted. The last two keys,
-**BAND -** and **BAND +**, jump to the neighbouring amateur band and show
-which one that is; rigdeck returns to the last frequency used on a band
-during the session.
+The keys select the mode. Each key holds a group of related modes, shown one
+over the other: a first press recalls the mode last used in the group, and
+further presses step through the group. The key of the current mode is
+highlighted, and on every key the mode it stands for is drawn larger.
+
+| Key | Modes | Sent to the rig |
+|---|---|---|
+| 1 | LSB / USB | `LSB`, `USB` |
+| 2 | CWL / CWU | `CWR`, `CW` |
+| 3 | AM / SAM | `AM`, `SAM` |
+| 4 | WFM / NFM | `WFM`, `FM` |
+| 5 | DATAL / DATAU | `PKTLSB`, `PKTUSB` |
+| 6 | DRM / RADE | cannot be selected |
+| 7 | PKTHF / PKT | cannot be selected |
+| 8 | unused | |
+
+DRM, RADE and packet are modes of sdroxide that its rigctld server does not
+accept, so their keys are dimmed and do nothing for now. sdroxide also answers
+`CW` for both CW sidebands; the key then keeps showing the sideband that was
+chosen.
 
 The touch strip shows, above each dial: the frequency and tuning step, the
 volume, the mode and filter width, and the S-meter with the RF gain.

@@ -20,18 +20,32 @@ const GREEN: Colour = [60, 200, 90];
 const RED: Colour = [230, 60, 50];
 const KEY_IDLE: Colour = [30, 34, 48];
 const KEY_ACTIVE: Colour = [30, 110, 200];
+/// A mode of the active key that is not the current one.
+const KEY_ACTIVE_OTHER: Colour = [130, 175, 235];
+const KEY_DISABLED: Colour = [16, 17, 22];
+const DIM: Colour = [85, 85, 92];
 
 /// Width of the touch strip zone above each dial.
 const ZONE_WIDTH: u32 = 200;
 const ZONE_HEIGHT: u32 = 100;
 const KEY_SIZE: u32 = 120;
 
-/// What a key shows.
+/// One mode on a key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyLine {
+    pub label: String,
+    /// False for a mode that cannot be selected: it is drawn dimmed.
+    pub enabled: bool,
+    /// True for the mode a press on the key selects or last selected.
+    pub selected: bool,
+}
+
+/// What a key shows: its modes, one over the other. A key with no line is
+/// left blank.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct KeyFace {
-    /// Small line at the top; may be empty.
-    pub caption: String,
-    pub label: String,
+    pub lines: Vec<KeyLine>,
+    /// True when the rig is in one of the key's modes.
     pub active: bool,
 }
 
@@ -41,6 +55,8 @@ pub struct View<'a> {
     pub addr: &'a str,
     /// Tuning step in Hz.
     pub step: u64,
+    /// Name of the current mode, as shown on the touch strip.
+    pub mode_label: &'a str,
     pub keys: [KeyFace; KEY_COUNT],
 }
 
@@ -83,13 +99,22 @@ impl Ui {
     }
 
     fn key_image(&self, face: &KeyFace) -> RgbImage {
-        let background = if face.active { KEY_ACTIVE } else { KEY_IDLE };
+        let usable = face.lines.iter().any(|line| line.enabled);
+        let (background, other) = match (usable, face.active) {
+            (false, _) => (KEY_DISABLED, DIM),
+            (true, true) => (KEY_ACTIVE, KEY_ACTIVE_OTHER),
+            (true, false) => (KEY_IDLE, GREY),
+        };
         let mut img = RgbImage::from_pixel(KEY_SIZE, KEY_SIZE, Rgb(background));
-        if face.caption.is_empty() {
-            self.text(&mut img, &face.label, 40.0, 104.0, 60.0, 60.0, WHITE);
-        } else {
-            self.text(&mut img, &face.caption, 20.0, 104.0, 60.0, 30.0, GREY);
-            self.text(&mut img, &face.label, 38.0, 104.0, 60.0, 72.0, WHITE);
+        let row = KEY_SIZE as f32 / (face.lines.len() + 1) as f32;
+        for (i, line) in face.lines.iter().enumerate() {
+            let colour = match (line.enabled, line.selected) {
+                (false, _) => DIM,
+                (true, true) => WHITE,
+                (true, false) => other,
+            };
+            let px = if line.selected { 36.0 } else { 28.0 };
+            self.text(&mut img, &line.label, px, 104.0, 60.0, row * (i + 1) as f32, colour);
         }
         img
     }
@@ -123,7 +148,7 @@ impl Ui {
                 }
             }
             2 => {
-                self.text(&mut img, &rig.mode, 38.0, 190.0, 100.0, 36.0, WHITE);
+                self.text(&mut img, view.mode_label, 38.0, 190.0, 100.0, 36.0, WHITE);
                 let width = if rig.passband > 0 { format_hz(rig.passband as u64) } else { "filter --".into() };
                 self.text(&mut img, &width, 20.0, 190.0, 100.0, 78.0, GREY);
             }
@@ -197,7 +222,7 @@ fn zone_content(zone: usize, view: &View) -> String {
     match zone {
         0 => format!("{} {}", rig.freq, view.step),
         1 => format!("{} {}", percent(rig.af), rig.mute),
-        2 => format!("{} {}", rig.mode, rig.passband),
+        2 => format!("{} {}", view.mode_label, rig.passband),
         _ => format!("{} {}", rig.strength, percent(rig.rf)),
     }
 }
