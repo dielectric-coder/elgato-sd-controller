@@ -22,8 +22,8 @@ const fn on(label: &'static str, mode: &'static str) -> Variant {
 ///
 /// NFM is narrow FM, which the rigctld protocol calls `FM`.
 pub const GROUPS: &[Group] = &[
-    Group { variants: &[on("LSB", "LSB"), on("USB", "USB")] },
     Group { variants: &[on("CWL", "CWR"), on("CWU", "CW")] },
+    Group { variants: &[on("LSB", "LSB"), on("USB", "USB")] },
     Group { variants: &[on("AM", "AM"), on("SAM", "SAM")] },
     Group { variants: &[on("WFM", "WFM"), on("NFM", "FM")] },
 ];
@@ -122,8 +122,8 @@ impl ModeKeys {
 mod tests {
     use super::*;
 
-    const SSB: usize = 0;
-    const CW: usize = 1;
+    const CW: usize = 0;
+    const SSB: usize = 1;
     const FM: usize = 3;
 
     #[test]

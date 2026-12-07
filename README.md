@@ -167,8 +167,8 @@ highlighted, and on every key the mode it stands for is drawn larger.
 
 | Key | Choices | Sent to the rig |
 |---|---|---|
-| 1 | LSB / USB | `LSB`, `USB` |
-| 2 | CWL / CWU | `CWR`, `CW` |
+| 1 | CWL / CWU | `CWR`, `CW` |
+| 2 | LSB / USB | `LSB`, `USB` |
 | 3 | AM / SAM | `AM`, `SAM` |
 | 4 | WFM / NFM | `WFM`, `FM` |
 | 5 | VFO A / VFO B | `VFOA`, `VFOB` |
