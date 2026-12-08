@@ -1,8 +1,7 @@
 # Developer notes
 
 Working notes for rigdeck. They record what was learned about the radios'
-control commands on 2026-12-07, and where rigdeck stood at the end of that
-day.
+control commands on 2026-12-07, and where rigdeck stood on 2026-12-08.
 
 ## Contents
 
@@ -37,9 +36,29 @@ Nothing in the FTX-1 and FDM-DUO columns has been tried on a radio.
 
 ## Current state of rigdeck
 
-As of 2026-12-07. rigdeck has only been run against sdroxide.
+As of 2026-12-08. rigdeck has only been run against sdroxide.
 
-### Keys
+### Options
+
+| Option | Purpose |
+|---|---|
+| `--rig HOST:PORT` | rigctld-compatible server. Default `127.0.0.1:4532`. |
+| `--region 1\|2\|3` | ITU region for the band tables. Default 2. |
+| `--brightness PERCENT` | Brightness at startup. Default: left as it is. |
+| `--font FILE` | Font for the display. Default: `fc-match sans:bold`. |
+
+### Source files
+
+| File | Holds |
+|---|---|
+| `main.rs` | Options, key and dial handling, pages, what each key shows |
+| `modes.rs` | Mode groups and the memory of each mode key |
+| `bands.rs` | Amateur and broadcast band tables per ITU region |
+| `worker.rs` | Thread that owns the rig: commands, polling, reconnection |
+| `rigctl.rs` | Client for the rigctld protocol |
+| `ui.rs` | Drawing of the keys and of the touch strip |
+
+### Keys, page 1
 
 | Key | Function | How it works |
 |---|---|---|
@@ -54,35 +73,46 @@ As of 2026-12-07. rigdeck has only been run against sdroxide.
 
 - **Mode groups** (`modes.rs`): a first press recalls the mode last used in
   the group, further presses step through it. The two modes are drawn one
-  over the other, the chosen one larger. The key of the current mode has a blue outline, as do ANF when on and AGC
-  when not off.
+  over the other, the chosen one larger.
 - **Pinned choice:** a variant chosen from the key stays on display until the
   rig reports that very mode or leaves the group. This is what keeps CWL
   shown while sdroxide answers `CW` for both sidebands.
-- **Pages:** the page key is the same on every page. The table above is
-  page 1. Page 2 changes band, each pair one key over the other: amateur
-  band up and down on keys 1 and 5, broadcast band up and down on keys 2
-  and 6. Its other keys are empty. Dials and touch strip do not change with
-  the page.
-- **Amateur band keys** send `G BAND_UP` / `G BAND_DOWN`. When the rig
-  refuses (`worker.rs`), rigdeck tunes to the nearest amateur band in that
-  direction from its own table. The mode is left as it is.
-- **Broadcast band keys** never ask the rig: rigdeck sets the frequency from
-  its own table. The mode is kept, except WFM on arriving on the FM band and
-  AM on leaving it in WFM.
-- **Band tables** (`bands.rs`) exist per ITU region, chosen with `--region`
-  (default 2). Amateur: 160 m to 70 cm, 60 m included. Broadcast: long wave
-  (region 1 only), medium wave, 120 m to 11 m, FM. Regional differences
-  that are encoded: 160, 80, 40, 6, 2 m and 70 cm for amateurs; long wave,
-  medium wave, 75 m (absent in region 2), 41 m and FM for broadcast. The
-  landing frequency is the middle of the band on a multiple of 5 kHz.
+- **Active keys** keep the dark background and get a blue outline with
+  rounded corners: the key of the current mode, ANF when on, AGC when not
+  off.
+- **Dimmed keys:** the VFO key when the rig does not report its VFO, the AGC
+  key when it does not report its AGC.
+
+### Keys, page 2
+
+| Key | Function | How it works |
+|---|---|---|
+| 1 | HAM ▲ | `G BAND_UP`, or rigdeck's amateur table if refused |
+| 5 | HAM ▼ | `G BAND_DOWN`, or rigdeck's amateur table if refused |
+| 2 | BCB ▲ | Frequency from rigdeck's broadcast table |
+| 6 | BCB ▼ | Frequency from rigdeck's broadcast table |
+| 3, 4, 7 | empty | |
+| 8 | Page | Same key as on page 1 |
+
+- **Pages:** there are two. The page key is in the same place on every page
+  and works without a rig. Dials and touch strip do not change with the
+  page. Each band pair is one key over the other.
+- **Amateur band keys:** when the rig refuses (`worker.rs`), rigdeck tunes
+  to the nearest amateur band in that direction from its own table. The mode
+  is left as it is.
+- **Broadcast band keys** never ask the rig. The mode is kept, except WFM on
+  arriving on the FM band and AM on leaving it in WFM.
+- **Band tables** (`bands.rs`) exist per ITU region. Amateur: 160 m to
+  70 cm, 60 m included. Broadcast: long wave (region 1 only), medium wave,
+  120 m to 11 m, FM. Regional differences that are encoded: 160, 80, 40,
+  6, 2 m and 70 cm for amateurs; long wave, medium wave, 75 m (absent in
+  region 2), 41 m and FM for broadcast. The landing frequency is the middle
+  of the band on a multiple of 5 kHz.
 - **The band edges were written from memory** of the ITU allocations and
   IARU band plans, not checked against a source, and national rules differ
   (60 m, 6 m, 70 cm and FM especially). Check them before relying on them.
 - **Arrows** on the band keys are drawn as triangles: Noto Sans Bold has no
   arrow glyphs.
-- **Dimmed keys:** the VFO key when the rig does not report its VFO, the AGC
-  key when it does not report its AGC.
 
 ### Dials and touch strip
 
@@ -93,15 +123,14 @@ As of 2026-12-07. rigdeck has only been run against sdroxide.
 | 3 | Filter width | Mode's default width | `IF WIDTH`, gauge, width |
 | 4 | RF gain | | S reading, bar, RF gain |
 
-- The three bars have the same thickness and position; the bottom line of
-  the four zones has the same size and colour.
-- The IF width gauge is logarithmic, 50 Hz to 250 kHz, the same for every
+- **Three rows, shared by the four zones:** a label row (30 px), a gauge row
+  and a value row (26 px). The frequency sits on the gauge row, in amber.
+- **Mode name:** the key's name where there is one (CWL rather than `CWR`),
+  the rig's name otherwise, so a mode with no key is still shown.
+- **IF width gauge:** logarithmic, 50 Hz to 250 kHz, the same for every
   mode: about a quarter for 500 Hz, half for 2.7 kHz, nearly full for WFM.
-- The filter dial steps by 50 Hz in CW, 100 Hz otherwise, and 1 kHz above
+- **Filter dial:** steps of 50 Hz in CW, 100 Hz otherwise, and 1 kHz above
   20 kHz; its ceiling is 250 kHz so that WFM's 192 kHz is not clamped.
-- The mode is written over the frequency, which sits on the row of the
-  other zones' gauges. It uses the key's name where there is one (CWL rather than `CWR`)
-  and the rig's name otherwise, so a mode with no key is still shown.
 
 ### Polling
 
@@ -112,6 +141,11 @@ longer asked for.
 
 ### Left out, and open questions
 
+- **Not confirmed working:** the broadcast band keys (the jump to FM and
+  its switch to WFM in particular), the amateur fallback from outside an
+  amateur band, and 2 m and 70 cm. During development they were compiled,
+  unit-tested and started against the deck, but no result of pressing them
+  was recorded.
 - **Removed keys:** DATAL/DATAU (`PKTLSB`, `PKTUSB` work on sdroxide), and
   DRM/RADE and PKTHF/PKT, which sdroxide's rigctld server cannot select.
   Narrow FM is back, on the WFM key. The old band keys (one per band) are
