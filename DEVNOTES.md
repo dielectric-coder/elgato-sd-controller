@@ -97,7 +97,9 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 | 8 | Page | Same key as on page 1 |
 
 - **Pages:** there are two. The page key is in the same place on every page
-  and works without a rig. Dials and touch strip do not change with the
+  and works without a rig. It names the page a press leads to: `BANDS` over
+  `MEM` on page 1, `VFO` over `MODE` on page 2. Nothing for memories exists
+  yet; the name anticipates it. Dials and touch strip do not change with the
   page. Each band pair is one key over the other.
 - **Band keys never use the rig's own band change.** rigdeck picks the
   band from its tables and sends a frequency (`F`). `G BAND_UP` /
@@ -135,7 +137,7 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 | Dial | Turn | Push | Zone above it |
 |---|---|---|---|
 | 1 | Tune by the step | Next step, 10 Hz to 1 MHz | Mode, frequency, step |
-| 2 | Volume | Mute; held 2 s, quit | `VOLUME`, bar, percentage or `MUTE` |
+| 2 | Volume | Mute; held 2 s, quit | `VOLUME`, LEDs, percentage or `MUTE` |
 | 3 | Filter width | Mode's default width | `IF WIDTH`, gauge, width |
 | 4 | RF gain or squelch | Switch between the two | S reading, LEDs, RF gain or squelch |
 
@@ -143,7 +145,11 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
   and a value row (26 px). The frequency sits on the gauge row, in amber.
 - **Mode name:** the key's name where there is one (CWL rather than `CWR`),
   the rig's name otherwise, so a mode with no key is still shown.
-- **IF width gauge:** logarithmic, 50 Hz to 250 kHz, the same for every
+- **IF width gauge:** a bar against a white mark for the carrier. For AM
+  and FM modes the mark is in the middle and the width grows on both sides
+  of it; for CW, SSB and everything else it is near the start and the
+  width grows to its right (for LSB too, though that filter lies below the
+  carrier). The scale is logarithmic, 50 Hz to 250 kHz, the same for every
   mode: about a quarter for 500 Hz, half for 2.7 kHz, nearly full for WFM.
 - **Default width** (`modes::default_width`): the push of the filter dial
   sends rigdeck's own width for the mode (CW 500, SSB 2700, AM/SAM 6000, FM
@@ -157,6 +163,8 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 - **Signal meter:** a row of fifteen LEDs on the gauge row, nine green for
   S1 to S9 and six red for S9+10 to S9+60, the unlit ones dimmed. It
   replaced a plain bar.
+- **Volume:** the same row of fifteen LEDs, all green, lit in proportion
+  to the volume (at least one above zero) and all unlit while muted.
 - **Level dials** (`level.rs`): volume, RF gain and squelch move by 1 % per
   click. The clicks add up on rigdeck's side until the rig's value moves,
   because a rig may round the level: sdroxide keeps the RF gain in steps

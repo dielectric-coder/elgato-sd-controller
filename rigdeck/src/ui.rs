@@ -149,7 +149,9 @@ impl Ui {
             }
             1 => {
                 self.text(&mut img, "VOLUME", 30.0, 190.0, 100.0, 22.0, WHITE);
-                bar(&mut img, 20, 44, 160, 10, rig.af, if rig.mute { DARK } else { GREEN });
+                // All green; none lit while muted.
+                let lit = if rig.mute { 0 } else { volume_leds(rig.af) };
+                leds(&mut img, 19, 44, 10, lit, LED_COUNT);
                 if rig.mute {
                     self.text(&mut img, "MUTE", 26.0, 190.0, 100.0, 78.0, RED);
                 } else {
@@ -158,14 +160,14 @@ impl Ui {
             }
             2 => {
                 self.text(&mut img, "IF WIDTH", 30.0, 190.0, 100.0, 22.0, WHITE);
-                bar(&mut img, 20, 44, 160, 10, width_fraction(rig.passband), GREEN);
+                width_gauge(&mut img, 20, 44, 160, 10, width_fraction(rig.passband), is_double_sideband(&rig.mode));
                 let width = if rig.passband > 0 { format_hz(rig.passband as u64) } else { "--".into() };
                 self.text(&mut img, &width, 26.0, 190.0, 100.0, 78.0, WHITE);
             }
             _ => {
                 let over = rig.strength > 0;
                 self.text(&mut img, &s_meter(rig.strength), 30.0, 190.0, 100.0, 22.0, if over { RED } else { WHITE });
-                leds(&mut img, 19, 44, 10, lit_leds(rig.strength));
+                leds(&mut img, 19, 44, 10, lit_leds(rig.strength), S_LEDS);
                 self.text(&mut img, &gain_line(view), 26.0, 190.0, 100.0, 78.0, WHITE);
             }
         }
@@ -256,7 +258,7 @@ fn zone_content(zone: usize, view: &View) -> String {
     match zone {
         0 => format!("{} {} {}", view.mode_label, rig.freq, view.step),
         1 => format!("{} {}", percent(rig.af), rig.mute),
-        2 => rig.passband.to_string(),
+        2 => format!("{} {}", rig.passband, is_double_sideband(&rig.mode)),
         _ => format!("{} {}", rig.strength, gain_line(view)),
     }
 }
@@ -317,15 +319,6 @@ fn outline(img: &mut RgbImage, inset: u32, thickness: u32, radius: f32, colour: 
     }
 }
 
-fn bar(img: &mut RgbImage, x: u32, y: u32, width: u32, height: u32, fraction: f32, colour: Colour) {
-    let filled = (width as f32 * fraction.clamp(0.0, 1.0)).round() as u32;
-    for dy in 0..height {
-        for dx in 0..width {
-            img.put_pixel(x + dx, y + dy, Rgb(if dx < filled { colour } else { DARK }));
-        }
-    }
-}
-
 fn system_font() -> Option<PathBuf> {
     let output = Command::new("fc-match").args(["--format=%{file}", "sans:bold"]).output().ok()?;
     let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
@@ -375,9 +368,11 @@ pub fn s_meter(db: i32) -> String {
 }
 
 /// The signal meter is a row of LEDs: one per S unit up to S9, in green,
-/// then one per 10 dB above S9 up to S9+60, in red.
+/// then one per 10 dB above S9 up to S9+60, in red. The volume uses the
+/// same row, all in green.
 const S_LEDS: usize = 9;
 const OVER_LEDS: usize = 6;
+const LED_COUNT: usize = S_LEDS + OVER_LEDS;
 const LED_WIDTH: u32 = 8;
 const LED_GAP: u32 = 3;
 const LED_GREEN_OFF: Colour = [18, 58, 30];
@@ -394,10 +389,17 @@ fn lit_leds(db: i32) -> usize {
     }
 }
 
-/// Draws the row of LEDs with its first `lit` ones on.
-fn leds(img: &mut RgbImage, x: u32, y: u32, height: u32, lit: usize) {
-    for led in 0..S_LEDS + OVER_LEDS {
-        let colour = match (led < S_LEDS, led < lit) {
+/// How many LEDs are lit for a volume from 0 to 1. Any volume above zero
+/// lights at least one.
+fn volume_leds(volume: f32) -> usize {
+    (volume.clamp(0.0, 1.0) * LED_COUNT as f32 - 0.001).ceil().max(0.0) as usize
+}
+
+/// Draws the row of LEDs with its first `lit` ones on. The first `green`
+/// LEDs are green and the rest red.
+fn leds(img: &mut RgbImage, x: u32, y: u32, height: u32, lit: usize, green: usize) {
+    for led in 0..LED_COUNT {
+        let colour = match (led < green, led < lit) {
             (true, true) => GREEN,
             (true, false) => LED_GREEN_OFF,
             (false, true) => RED,
@@ -408,6 +410,42 @@ fn leds(img: &mut RgbImage, x: u32, y: u32, height: u32, lit: usize) {
             for dx in 0..LED_WIDTH {
                 img.put_pixel(left + dx, y + dy, Rgb(colour));
             }
+        }
+    }
+}
+
+/// Whether a rigctld mode receives both sides of its carrier, so that its
+/// filter widens on both sides of it: AM and FM, as opposed to SSB and CW.
+fn is_double_sideband(mode: &str) -> bool {
+    matches!(mode, "AM" | "SAM" | "AMS" | "DSB" | "FM" | "FMN" | "WFM" | "PKTFM" | "PKTAM")
+}
+
+/// Distance of the carrier mark from the start of the gauge, for the modes
+/// whose filter lies on one side of the carrier.
+const CARRIER_INSET: u32 = 14;
+
+/// Draws the filter width against a mark for the carrier. The mark is in
+/// the middle for double-sideband modes, with the width growing on both
+/// sides of it; otherwise it is near the start, with the width growing to
+/// its right.
+fn width_gauge(img: &mut RgbImage, x: u32, y: u32, width: u32, height: u32, fraction: f32, centred: bool) {
+    let fraction = fraction.clamp(0.0, 1.0);
+    let carrier = if centred { width / 2 } else { CARRIER_INSET };
+    let (from, to) = if centred {
+        let half = (carrier as f32 * fraction).round() as u32;
+        (carrier - half, carrier + half)
+    } else {
+        (carrier, carrier + ((width - carrier) as f32 * fraction).round() as u32)
+    };
+    for dy in 0..height {
+        for dx in 0..width {
+            img.put_pixel(x + dx, y + dy, Rgb(if (from..to).contains(&dx) { GREEN } else { DARK }));
+        }
+    }
+    // The mark is two pixels wide and stands out above and below the bar.
+    for mark_y in y.saturating_sub(4)..(y + height + 4).min(img.height()) {
+        for dx in 0..2 {
+            img.put_pixel(x + carrier - 1 + dx, mark_y, Rgb(WHITE));
         }
     }
 }
@@ -475,7 +513,51 @@ mod tests {
         assert_eq!(lit_leds(60), 15);
         assert_eq!(lit_leds(90), 15);
         // The whole row fits in the zone.
-        assert!(19 + (S_LEDS + OVER_LEDS) as u32 * (LED_WIDTH + LED_GAP) <= ZONE_WIDTH);
+        assert!(19 + LED_COUNT as u32 * (LED_WIDTH + LED_GAP) <= ZONE_WIDTH);
+    }
+
+    #[test]
+    fn lights_volume_leds_in_proportion() {
+        assert_eq!(volume_leds(0.0), 0);
+        assert_eq!(volume_leds(0.01), 1);
+        assert_eq!(volume_leds(0.2), 3);
+        assert_eq!(volume_leds(0.5), 8);
+        assert_eq!(volume_leds(0.99), 15);
+        assert_eq!(volume_leds(1.0), 15);
+        assert_eq!(volume_leds(1.5), 15);
+    }
+
+    #[test]
+    fn knows_which_modes_widen_on_both_sides() {
+        for mode in ["AM", "SAM", "FM", "WFM"] {
+            assert!(is_double_sideband(mode), "{mode}");
+        }
+        for mode in ["USB", "LSB", "CW", "CWR", "PKTUSB", ""] {
+            assert!(!is_double_sideband(mode), "{mode}");
+        }
+    }
+
+    #[test]
+    fn draws_the_width_on_the_right_side_of_the_carrier() {
+        let green = |img: &RgbImage, x: u32| img.get_pixel(x, 5).0 == GREEN;
+        let white = |img: &RgbImage, x: u32| img.get_pixel(x, 5).0 == WHITE;
+
+        // One side: the mark near the start, the width to its right.
+        let mut img = RgbImage::new(100, 20);
+        width_gauge(&mut img, 0, 4, 100, 4, 0.5, false);
+        assert!(white(&img, CARRIER_INSET));
+        assert!(!green(&img, 2));
+        assert!(green(&img, 30));
+        assert!(!green(&img, 60));
+
+        // Both sides: the mark in the middle, the width around it.
+        let mut img = RgbImage::new(100, 20);
+        width_gauge(&mut img, 0, 4, 100, 4, 0.5, true);
+        assert!(white(&img, 50));
+        assert!(!green(&img, 20));
+        assert!(green(&img, 30));
+        assert!(green(&img, 70));
+        assert!(!green(&img, 80));
     }
 
     #[test]

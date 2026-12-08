@@ -43,6 +43,8 @@ const VFOS: [(&str, &str); 2] = [("VFO A", "VFOA"), ("VFO B", "VFOB")];
 /// Key that shows the next page of keys. It is the same on every page.
 const KEY_PAGE: u8 = 7;
 const PAGE_COUNT: usize = 2;
+/// What each page holds, as written on the page key that leads to it.
+const PAGE_NAMES: [[&str; 2]; PAGE_COUNT] = [["VFO", "MODE"], ["BANDS", "MEM"]];
 /// Keys of the second page. Each pair is one key over the other: amateur
 /// bands at the left, broadcast bands next to them.
 const KEY_HAM_UP: u8 = 0;
@@ -494,8 +496,10 @@ impl App {
             keys[KEY_BCB_UP as usize] = setting_key("BCB", "\u{25b2}", connected, false);
             keys[KEY_BCB_DOWN as usize] = setting_key("BCB", "\u{25bc}", connected, false);
         }
-        let page = format!("{}/{PAGE_COUNT}", self.page + 1);
-        keys[KEY_PAGE as usize] = setting_key("PAGE", &page, true, false);
+        // The page key names the page a press leads to.
+        let next = PAGE_NAMES[(self.page + 1) % PAGE_COUNT];
+        let lines = next.map(|label| KeyLine { label: label.to_string(), enabled: true, selected: true });
+        keys[KEY_PAGE as usize] = KeyFace { lines: lines.into(), active: false };
         // The key's name for the mode when it has one: CWL rather than CWR.
         let mode_label = match current {
             Some(group) => self.mode_keys.shown(group).label,

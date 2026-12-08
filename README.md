@@ -215,7 +215,9 @@ outlined in blue, and on every key the mode it stands for is drawn larger.
 Key 5, the first of the lower row, switches between the two VFOs and shows
 which one is in use. It is dimmed when the rig does not report its VFO.
 
-Key 8 shows the next page of keys and stays in place on every page. The
+Key 8 shows the next page of keys and stays in place on every page. It is
+labelled with the page it leads to: `BANDS` / `MEM` on page 1, `VFO` /
+`MODE` on page 2. The
 dials and the touch strip are the same on every page. The table above is
 page 1; page 2 changes band:
 
