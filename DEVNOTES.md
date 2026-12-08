@@ -197,8 +197,9 @@ longer asked for.
 - **Confirmed on the deck by the user (2026-12-08):** the squelch on the
   fourth dial, the width reset on the filter dial, and the band keys.
 - **Not confirmed working**, as no result of trying them was recorded: the
-  long press on the volume dial, the band memory across a restart, the
-  jump to FM and its switch to WFM, and 2 m and 70 cm.
+  long press on the volume dial, the 1 % steps of the level dials (and
+  the RF gain moving after about three clicks), the band memory across a
+  restart, the jump to FM and its switch to WFM, and 2 m and 70 cm.
 - **LNA and IF gain in dB were asked for and dropped.** sdroxide's rigctld
   server has no such levels (`LNA`, `IF`, `PREAMP`, `ATT` answer
   `RPRT -11`). The only place found is sdroxide's own

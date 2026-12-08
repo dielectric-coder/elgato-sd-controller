@@ -254,6 +254,10 @@ The touch strip shows, above each dial: the mode over the frequency and the
 tuning step, the volume, the IF filter width, and the S-meter with the RF
 gain or the squelch, whichever the fourth dial currently sets.
 
+Volume, RF gain and squelch move by 1 % per click. A radio may keep a level
+in coarser steps: sdroxide holds the RF gain of an SDRplay receiver in
+twenty, so it changes about every third click.
+
 The default widths the third dial comes back to are rigdeck's own: 500 Hz
 for CW, 2.7 kHz for SSB, 6 kHz for AM and SAM, 16 kHz for NFM and 192 kHz
 for WFM.
