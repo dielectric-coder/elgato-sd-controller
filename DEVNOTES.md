@@ -1,12 +1,13 @@
 # Developer notes
 
 Working notes for rigdeck. They record what was learned about the radios'
-control commands on 2026-12-07, before deciding how rigdeck should grow past
-its proof of concept.
+control commands on 2026-12-07, and where rigdeck stood at the end of that
+day.
 
 ## Contents
 
 - [Summary](#summary)
+- [Current state of rigdeck](#current-state-of-rigdeck)
 - [Commands by function](#commands-by-function)
 - [Modes](#modes)
 - [Design implications](#design-implications)
@@ -33,6 +34,81 @@ today), the **Yaesu FTX-1** and the **ELAD FDM-DUO**.
 - The Hamlib backend for the FTX-1 is marked **Beta** in Hamlib 4.7.2.
 
 Nothing in the FTX-1 and FDM-DUO columns has been tried on a radio.
+
+## Current state of rigdeck
+
+As of 2026-12-07. rigdeck has only been run against sdroxide.
+
+### Keys
+
+| Key | Function | How it works |
+|---|---|---|
+| 1 | CWL / CWU | Mode group: `CWR`, `CW` |
+| 2 | LSB / USB | Mode group: `LSB`, `USB` |
+| 3 | AM / SAM | Mode group: `AM`, `SAM` |
+| 4 | WFM / NFM | Mode group: `WFM`, `FM` |
+| 5 | VFO A / VFO B | `V VFOA` / `V VFOB`, read with `v` |
+| 6 | Band ▲ / band ▼ | Short press `G BAND_UP`; held 0.4 s `G BAND_DOWN` |
+| 7 | ANF | `U ANF 0` / `U ANF 1` |
+| 8 | AGC | `L AGC`: 0 off, 2 fast, 5 medium, 3 slow, in that order |
+
+- **Mode groups** (`modes.rs`): a first press recalls the mode last used in
+  the group, further presses step through it. The two modes are drawn one
+  over the other, the chosen one larger. The key of the current mode is blue.
+- **Pinned choice:** a variant chosen from the key stays on display until the
+  rig reports that very mode or leaves the group. This is what keeps CWL
+  shown while sdroxide answers `CW` for both sidebands.
+- **Band key fallback** (`worker.rs`): when the rig refuses the operation,
+  rigdeck tunes to the nearest amateur band in that direction, using its own
+  table (160 m to 6 m, one landing frequency per band, no 60 m). The mode is
+  left as it is.
+- **Arrows** on the band key are drawn as triangles: Noto Sans Bold has no
+  arrow glyphs.
+- **Dimmed keys:** the VFO key when the rig does not report its VFO, the AGC
+  key when it does not report its AGC.
+
+### Dials and touch strip
+
+| Dial | Turn | Push | Zone above it |
+|---|---|---|---|
+| 1 | Tune by the step | Next step, 10 Hz to 100 kHz | Frequency, step |
+| 2 | Volume | Mute | `VOLUME`, bar, percentage or `MUTE` |
+| 3 | Filter width | Mode's default width | `IF WIDTH`, gauge, width |
+| 4 | RF gain | | S reading, bar, RF gain |
+
+- The three bars have the same thickness and position; the bottom line of
+  the four zones has the same size and colour.
+- The IF width gauge is logarithmic, 50 Hz to 250 kHz, the same for every
+  mode: about a quarter for 500 Hz, half for 2.7 kHz, nearly full for WFM.
+- The filter dial steps by 50 Hz in CW, 100 Hz otherwise, and 1 kHz above
+  20 kHz; its ceiling is 250 kHz so that WFM's 192 kHz is not clamped.
+- **The mode is no longer written on the touch strip**, only on the keys. A
+  mode with no key (a digital mode chosen in sdroxide, say) is shown nowhere.
+
+### Polling
+
+Every 150 ms: frequency and signal strength. Every 600 ms: VFO, mode and
+width, volume, RF gain, mute, ANF, AGC. After a change of VFO, band or mode,
+everything is read back at once. Whatever the rig refuses to report is no
+longer asked for.
+
+### Left out, and open questions
+
+- **Removed keys:** DATAL/DATAU (`PKTLSB`, `PKTUSB` work on sdroxide), and
+  DRM/RADE and PKTHF/PKT, which sdroxide's rigctld server cannot select.
+  Narrow FM is back, on the WFM key. The old band keys (one per band) are
+  gone.
+- **Modes sdroxide accepts that have no key:** `DSB` is a real mode of its
+  own. `RTTY`, `RTTYR`, `PSK`, `PSKR` and `SPEC` are accepted, but what they
+  select was not read back; they may be aliases, as `CWR` is.
+- **Reaching DRM, HD Radio, RADE and packet** needs something other than
+  rigctld or TCI. sdroxide's bindable actions (keyboard, mouse, MIDI) are the
+  only other route seen, and only "previous / next everyday mode" was found
+  documented there.
+- **Other radios:** see [Design implications](#design-implications). Keys 5
+  to 8 all use commands the FTX-1 has; the FDM-DUO has no band up/down (the
+  fallback covers it) and Hamlib's backend for it sends AGC and notch
+  commands the radio ignores.
 
 ## Commands by function
 
@@ -120,8 +196,9 @@ Common to all three: LSB, USB, CW, CW reverse, FM, AM.
   polled.
 - **Mute exists only on sdroxide.** On the radios, the nearest equivalent is
   setting the volume to zero and remembering the previous value.
-- **Band up / down is missing on the FDM-DUO.** rigdeck already computes band
-  jumps itself by setting the frequency, so it does not depend on it.
+- **Band up / down is missing on the FDM-DUO**, and sdroxide refuses it
+  outside the amateur bands. rigdeck falls back to its own band table when
+  the operation is refused, so it does not depend on it.
 
 The open question these notes are meant to inform: keep a single rigctld
 client and accept Hamlib's coverage of each radio, or give rigdeck a radio
@@ -145,6 +222,8 @@ What its server reported:
   `STRENGTH` in dB relative to S9 (read-only).
 - **Functions:** `NB`, `NR`, `ANF`, `MUTE`.
 - **VFO operations:** `CPY`, `XCHG`, `BAND_UP`, `BAND_DOWN`, `TUNE`, `TOGGLE`.
+- **VFO select:** `V VFOA` / `V VFOB`; `v` reads it back, and `f` and `m` then
+  follow the selected VFO.
 - **Split:** `s` / `S`, with the transmit frequency on `i` / `I` and the
   transmit mode on `x` / `X`.
 - **Other reads that work:** `_` (returns `sdroxide 1.8.0`), `\get_powerstat`.
@@ -163,6 +242,17 @@ What it refuses:
   is not supported.
 - `\send_voice_mem` is described in sdroxide's manual, but the server reports
   `has_send_voice_mem=0`. Not tried.
+
+Band up and down, tried on the running server:
+
+- From 14.257 MHz, `G BAND_UP` went to 18.160 then 21.250 MHz, and
+  `G BAND_DOWN` came back the same way: sdroxide remembers a frequency per
+  band.
+- From 13.570 MHz (a broadcast band) both are refused with `RPRT -9`. They
+  only work from inside an amateur band.
+
+AGC, tried with `L AGC n` for n from 0 to 7: only 0 (off), 2 (fast), 5
+(medium) and 3 (slow) exist. 1 reads back as 2, 4 and 6 as 5, 7 as 3.
 
 Mode selection, tried with `M <mode> 0` on the running server:
 
@@ -337,7 +427,8 @@ Other commands of interest for a control surface: `TI` (TX audio input),
 
 - **sdroxide:** queried on a running sdroxide 1.8.0. Every read command
   listed was answered by it. Of the set commands, only those rigdeck uses
-  were exercised: `F`, `M`, `L AF`, `L RF`, `U MUTE`. The rest come from the
+  were exercised: `F`, `M`, `V`, `G BAND_UP`, `G BAND_DOWN`, `L AF`, `L RF`,
+  `L AGC`, `U MUTE`, `U ANF`. The rest come from the
   rigctld section of sdroxide's manual.
 - **Hamlib:** capability lists from `rigctl -m 1051 -u` and
   `rigctl -m 33001 -u`, Hamlib 4.7.2.
