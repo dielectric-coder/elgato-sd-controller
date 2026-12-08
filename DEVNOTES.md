@@ -116,8 +116,7 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
   `R2 ham 14000000 14074000` (region, `ham` or `bcb`, lower edge of the
   band, frequency). Read at startup, written two seconds after the last
   change, by replacing the file in one step. Each region keeps its own
-  lines. rigdeck has no clean shutdown (it is stopped with Ctrl-C), so a
-  change made in the last two seconds is lost.
+  lines, and it is also written on a clean exit.
 - **Band tables** (`bands.rs`) exist per ITU region. Amateur: 160 m to
   70 cm, 60 m included. Broadcast: long wave (region 1 only), medium wave,
   120 m to 11 m, FM. Regional differences that are encoded: 160, 80, 40,
@@ -135,7 +134,7 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 | Dial | Turn | Push | Zone above it |
 |---|---|---|---|
 | 1 | Tune by the step | Next step, 10 Hz to 1 MHz | Mode, frequency, step |
-| 2 | Volume | Mute | `VOLUME`, bar, percentage or `MUTE` |
+| 2 | Volume | Mute; held 2 s, quit | `VOLUME`, bar, percentage or `MUTE` |
 | 3 | Filter width | Mode's default width | `IF WIDTH`, gauge, width |
 | 4 | RF gain | | S reading, bar, RF gain |
 
@@ -148,6 +147,21 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 - **Filter dial:** steps of 50 Hz in CW, 100 Hz otherwise, and 1 kHz above
   20 kHz; its ceiling is 250 kHz so that WFM's 192 kHz is not clamped.
 
+### Quitting and the service
+
+- **Clean exit:** holding the volume dial for two seconds, or SIGINT,
+  SIGTERM or SIGHUP, ends the main loop. rigdeck then saves the band memory
+  and blanks the keys and the touch strip. The signal handler only sets a
+  flag, read by the main loop every 15 ms.
+- **Mute is acted on at release** of the volume dial, not at press, so that
+  a hold does not also mute.
+- **Service** (`rigdeck/rigdeck.service`): a systemd user unit with
+  `Restart=always` and no start limit, so the long press restarts rigdeck
+  and an unplugged deck is retried every three seconds. It is not installed
+  by anything in the repository; the README gives the commands.
+- A deck that is unplugged still ends rigdeck with an error, without the
+  clean exit: the band memory of the last two seconds is then lost.
+
 ### Polling
 
 Every 150 ms: frequency and signal strength. Every 600 ms: VFO, mode and
@@ -157,7 +171,10 @@ longer asked for.
 
 ### Left out, and open questions
 
-- **Not confirmed working:** the band keys and their frequency memory (the
+- **Not confirmed working:** the long press on the volume dial and the
+  service unit, which were not run. The clean exit on a stop signal was
+  tried once: exit code 0 after the `stopping` message.
+- **Also not confirmed working:** the band keys and their frequency memory (the
   jump to FM and its switch to WFM in particular), and 2 m and 70 cm. During development they were compiled,
   unit-tested and started against the deck, but no result of pressing them
   was recorded.

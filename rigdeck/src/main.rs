@@ -11,6 +11,7 @@ mod worker;
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -65,6 +66,28 @@ const HOLD: Duration = Duration::from_millis(400);
 /// How long the band memory waits, after changing, before it is written to
 /// disk, so that spinning the dial does not write at every step.
 const SAVE_DELAY: Duration = Duration::from_secs(2);
+
+/// How long the volume dial must be held down to make rigdeck exit. Run as
+/// a service that restarts it, this restarts rigdeck.
+const QUIT_HOLD: Duration = Duration::from_secs(2);
+
+/// Set by the handler of the signals that ask rigdeck to stop.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_stop_signal(_signal: libc::c_int) {
+    STOP.store(true, Ordering::Relaxed);
+}
+
+/// Makes Ctrl-C and a stop request from the service manager end the main
+/// loop, so that rigdeck leaves cleanly instead of being killed.
+fn catch_stop_signals() {
+    let handler = on_stop_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only stores to an atomic, which is allowed in
+        // a signal handler.
+        unsafe { libc::signal(signal, handler) };
+    }
+}
 
 const USAGE: &str = "\
 Usage: rigdeck [--rig HOST:PORT] [--region 1|2|3] [--brightness PERCENT]
@@ -149,6 +172,10 @@ struct App {
     store: Option<PathBuf>,
     /// When the band memory last changed, while that is not yet on disk.
     unsaved: Option<Instant>,
+    /// When the volume dial went down, until its push has been acted on.
+    volume_press: Option<Instant>,
+    /// Set once the volume dial has been held long enough to quit.
+    quit: bool,
     cmds: Sender<Cmd>,
 }
 
@@ -173,6 +200,8 @@ impl App {
             region,
             store,
             unsaved: None,
+            volume_press: None,
+            quit: false,
             cmds,
         }
     }
@@ -220,12 +249,27 @@ impl App {
         }
     }
 
+    /// Acts on what depends on time rather than on an event: holding the
+    /// volume dial down asks rigdeck to quit.
+    fn tick(&mut self) {
+        if self.volume_press.is_some_and(|since| since.elapsed() >= QUIT_HOLD) {
+            self.volume_press = None;
+            self.quit = true;
+        }
+    }
+
     /// Writes the band memory to disk once it has stopped changing.
     fn save_when_due(&mut self) {
-        if self.unsaved.is_none_or(|since| since.elapsed() < SAVE_DELAY) {
+        if self.unsaved.is_some_and(|since| since.elapsed() >= SAVE_DELAY) {
+            self.save();
+        }
+    }
+
+    /// Writes the band memory to disk if it holds unsaved changes.
+    fn save(&mut self) {
+        if self.unsaved.take().is_none() {
             return;
         }
-        self.unsaved = None;
         if let Some(path) = &self.store
             && let Err(e) = store::save(path, self.region, &self.ham, &self.broadcast)
         {
@@ -281,6 +325,23 @@ impl App {
             self.page = (self.page + 1) % PAGE_COUNT;
             return;
         }
+        // So does the push of the volume dial: held, it quits rigdeck. A
+        // short push is acted on at release, so that a hold does not mute.
+        match event {
+            Event::DialDown(DIAL_VOLUME) => {
+                self.volume_press = Some(Instant::now());
+                return;
+            }
+            Event::DialUp(DIAL_VOLUME) => {
+                if self.volume_press.take().is_some() && self.rig.connected {
+                    self.rig.mute = !self.rig.mute;
+                    self.touched.mute = Some(Instant::now());
+                    self.send(Cmd::Mute(self.rig.mute));
+                }
+                return;
+            }
+            _ => {}
+        }
         if !self.rig.connected {
             return;
         }
@@ -311,12 +372,6 @@ impl App {
                 self.touched.af = Some(Instant::now());
                 self.send(Cmd::Af(self.rig.af));
             }
-            Event::DialDown(DIAL_VOLUME) => {
-                self.rig.mute = !self.rig.mute;
-                self.touched.mute = Some(Instant::now());
-                self.send(Cmd::Mute(self.rig.mute));
-            }
-
             Event::DialRotate { dial: DIAL_FILTER, delta } if self.rig.passband > 0 => {
                 let unit = match self.rig.passband {
                     _ if self.rig.mode.starts_with("CW") => 50,
@@ -448,8 +503,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let mut app = App::new(cmds, args.region, store);
     eprintln!("Stream Deck Plus at {}, rig at {}", deck.path().display(), args.rig);
+    catch_stop_signals();
 
-    loop {
+    while !app.quit && !STOP.load(Ordering::Relaxed) {
         // Wait briefly for input, then take everything already queued, so a
         // fast spin of a dial is drawn once rather than step by step.
         let mut timeout = Duration::from_millis(15);
@@ -466,10 +522,21 @@ fn run() -> Result<(), Box<dyn Error>> {
         while let Ok(state) = states.try_recv() {
             app.reported = state;
         }
+        app.tick();
         app.merge();
         app.save_when_due();
         ui.draw(&mut deck, &app.view(&args.rig))?;
     }
+
+    // Leaving cleanly: keep the band memory, and do not leave on the deck
+    // values that nothing updates any more.
+    eprintln!("stopping");
+    app.save();
+    for key in 0..8 {
+        deck.fill_key(key, [0, 0, 0])?;
+    }
+    deck.fill_lcd([0, 0, 0])?;
+    Ok(())
 }
 
 fn main() -> ExitCode {

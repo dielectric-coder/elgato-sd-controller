@@ -1,0 +1,26 @@
+# systemd user service for rigdeck.
+#
+# Install:
+#   cargo install --path rigdeck
+#   mkdir -p ~/.config/systemd/user
+#   cp rigdeck/rigdeck.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now rigdeck
+#
+# Put your options on the ExecStart line, for instance
+#   ExecStart=%h/.cargo/bin/rigdeck --region 2 --brightness 70
+
+[Unit]
+Description=rigdeck, radio control from a Stream Deck Plus
+# Keep trying for as long as it takes: the deck may be plugged in later.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.cargo/bin/rigdeck
+# rigdeck exits when the volume dial is held down for two seconds, and when
+# the deck is unplugged. Either way it is started again.
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

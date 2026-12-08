@@ -9,3 +9,4 @@ license = "MIT"
 elgato-sd-controller = { path = ".." }
 image = { version = "0.25", default-features = false }
 ab_glyph = "0.2"
+libc = "0.2"

@@ -143,6 +143,40 @@ If the radio cannot be reached, the touch strip shows **NO RIG** and rigdeck
 retries every two seconds; it also reconnects by itself after a lost
 connection.
 
+### Quitting and running as a service
+
+Hold the volume dial down for two seconds, or press Ctrl-C, to quit.
+rigdeck then saves the band memory and blanks the keys and the touch strip.
+
+To have rigdeck start at login and come back by itself, run it as a systemd
+user service. The repository has a unit file for it:
+
+```bash
+cargo install --path rigdeck
+```
+
+```bash
+mkdir -p ~/.config/systemd/user && cp rigdeck/rigdeck.service ~/.config/systemd/user/
+```
+
+```bash
+systemctl --user daemon-reload
+```
+
+```bash
+systemctl --user enable --now rigdeck
+```
+
+Put your options on the `ExecStart` line of the copied file. The service
+restarts rigdeck three seconds after it exits, whatever the reason, so:
+
+- holding the volume dial for two seconds **restarts** rigdeck;
+- after the deck is unplugged, rigdeck comes back once it is plugged in
+  again;
+- to really stop it, use `systemctl --user stop rigdeck`.
+
+Its messages go to the journal: `journalctl --user -u rigdeck`.
+
 ### Radios
 
 - **sdroxide** — the first supported radio. It serves the rigctld protocol
@@ -158,7 +192,7 @@ connection.
 | Control | Turn | Push |
 |---|---|---|
 | Dial 1 | Tune, by the current step | Next step: 10 Hz, 100 Hz, 1 kHz, 10 kHz, 100 kHz, 1 MHz |
-| Dial 2 | Volume | Mute on or off |
+| Dial 2 | Volume | Mute on or off; held two seconds, quit |
 | Dial 3 | Filter width | Back to the mode's default width |
 | Dial 4 | RF gain | — |
 
