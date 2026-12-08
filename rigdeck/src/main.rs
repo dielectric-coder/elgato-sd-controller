@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use elgato_sd_controller::{Event, StreamDeckPlus};
 
 use bands::{Memory, Region};
-use modes::{GROUPS, ModeKeys, group_of};
+use modes::{GROUPS, ModeKeys, default_width, group_of};
 use ui::{KeyFace, KeyLine, Ui, View};
 use worker::{Cmd, RigState};
 
@@ -31,6 +31,7 @@ const DEFAULT_STEP: usize = 1;
 const DIAL_TUNE: u8 = 0;
 const DIAL_VOLUME: u8 = 1;
 const DIAL_FILTER: u8 = 2;
+/// Sets the RF gain or the squelch; a push switches between the two.
 const DIAL_RF_GAIN: u8 = 3;
 
 /// Key that switches between the two VFOs: the first of the lower row.
@@ -145,6 +146,7 @@ struct Touched {
     mode: Option<Instant>,
     af: Option<Instant>,
     rf: Option<Instant>,
+    sql: Option<Instant>,
     mute: Option<Instant>,
     anf: Option<Instant>,
     agc: Option<Instant>,
@@ -172,6 +174,8 @@ struct App {
     store: Option<PathBuf>,
     /// When the band memory last changed, while that is not yet on disk.
     unsaved: Option<Instant>,
+    /// Whether the fourth dial sets the squelch rather than the RF gain.
+    squelch_dial: bool,
     /// When the volume dial went down, until its push has been acted on.
     volume_press: Option<Instant>,
     /// Set once the volume dial has been held long enough to quit.
@@ -200,6 +204,7 @@ impl App {
             region,
             store,
             unsaved: None,
+            squelch_dial: false,
             volume_press: None,
             quit: false,
             cmds,
@@ -227,6 +232,9 @@ impl App {
         }
         if !held(self.touched.rf) {
             self.rig.rf = reported.rf;
+        }
+        if !held(self.touched.sql) {
+            self.rig.sql = reported.sql;
         }
         if !held(self.touched.mute) {
             self.rig.mute = reported.mute;
@@ -382,9 +390,19 @@ impl App {
                 let passband = (on_grid + delta as i64 * unit).clamp(unit, MAX_PASSBAND);
                 self.set_mode(self.rig.mode.clone(), passband);
             }
-            // Passband 0 asks the rig for the mode's default width.
-            Event::DialDown(DIAL_FILTER) => self.set_mode(self.rig.mode.clone(), 0),
+            // Back to the mode's usual width; for a mode rigdeck does not
+            // know, passband 0 asks the rig for its own default.
+            Event::DialDown(DIAL_FILTER) => {
+                let width = default_width(&self.rig.mode).unwrap_or(0);
+                self.set_mode(self.rig.mode.clone(), width);
+            }
 
+            Event::DialDown(DIAL_RF_GAIN) => self.squelch_dial = !self.squelch_dial,
+            Event::DialRotate { dial: DIAL_RF_GAIN, delta } if self.squelch_dial => {
+                self.rig.sql = (self.rig.sql + delta as f32 * LEVEL_STEP).clamp(0.0, 1.0);
+                self.touched.sql = Some(Instant::now());
+                self.send(Cmd::Sql(self.rig.sql));
+            }
             Event::DialRotate { dial: DIAL_RF_GAIN, delta } => {
                 self.rig.rf = (self.rig.rf + delta as f32 * LEVEL_STEP).clamp(0.0, 1.0);
                 self.touched.rf = Some(Instant::now());
@@ -471,7 +489,7 @@ impl App {
             Some(group) => self.mode_keys.shown(group).label,
             None => self.rig.mode.as_str(),
         };
-        View { rig: &self.rig, addr, step: STEPS[self.step], mode_label, keys }
+        View { rig: &self.rig, addr, step: STEPS[self.step], mode_label, squelch_dial: self.squelch_dial, keys }
     }
 }
 

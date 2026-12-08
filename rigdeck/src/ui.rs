@@ -61,6 +61,9 @@ pub struct View<'a> {
     pub step: u64,
     /// Name of the current mode, as shown over the frequency.
     pub mode_label: &'a str,
+    /// Whether the fourth dial sets the squelch rather than the RF gain:
+    /// its zone shows the one the dial sets.
+    pub squelch_dial: bool,
     pub keys: [KeyFace; KEY_COUNT],
 }
 
@@ -163,7 +166,7 @@ impl Ui {
                 let over = rig.strength > 0;
                 self.text(&mut img, &s_meter(rig.strength), 30.0, 190.0, 100.0, 22.0, if over { RED } else { WHITE });
                 bar(&mut img, 20, 44, 160, 10, strength_fraction(rig.strength), if over { RED } else { GREEN });
-                self.text(&mut img, &format!("RF gain {}", percent(rig.rf)), 26.0, 190.0, 100.0, 78.0, WHITE);
+                self.text(&mut img, &gain_line(view), 26.0, 190.0, 100.0, 78.0, WHITE);
             }
         }
         img
@@ -234,6 +237,16 @@ impl Ui {
     }
 }
 
+/// The bottom line of the fourth zone: whichever of the RF gain and the
+/// squelch its dial sets.
+fn gain_line(view: &View) -> String {
+    if view.squelch_dial {
+        format!("squelch {}", percent(view.rig.sql))
+    } else {
+        format!("RF gain {}", percent(view.rig.rf))
+    }
+}
+
 /// A string that changes exactly when the zone must be redrawn.
 fn zone_content(zone: usize, view: &View) -> String {
     let rig = view.rig;
@@ -244,7 +257,7 @@ fn zone_content(zone: usize, view: &View) -> String {
         0 => format!("{} {} {}", view.mode_label, rig.freq, view.step),
         1 => format!("{} {}", percent(rig.af), rig.mute),
         2 => rig.passband.to_string(),
-        _ => format!("{} {}", rig.strength, percent(rig.rf)),
+        _ => format!("{} {}", rig.strength, gain_line(view)),
     }
 }
 

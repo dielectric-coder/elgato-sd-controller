@@ -30,6 +30,8 @@ pub struct RigState {
     pub af: f32,
     /// RF gain, 0 to 1.
     pub rf: f32,
+    /// Squelch level, 0 to 1.
+    pub sql: f32,
     pub mute: bool,
     /// Automatic notch filter.
     pub anf: bool,
@@ -48,6 +50,7 @@ pub enum Cmd {
     Mode { mode: String, passband: i64 },
     Af(f32),
     Rf(f32),
+    Sql(f32),
     Mute(bool),
     Anf(bool),
     Agc(i32),
@@ -188,6 +191,9 @@ impl Poller {
         if let Some(rf) = self.read("level RF", |r| r.get_level("RF"), rig)? {
             state.rf = rf as f32;
         }
+        if let Some(sql) = self.read("level SQL", |r| r.get_level("SQL"), rig)? {
+            state.sql = sql as f32;
+        }
         if let Some(mute) = self.read("function MUTE", |r| r.get_func("MUTE"), rig)? {
             state.mute = mute;
         }
@@ -229,6 +235,7 @@ struct Pending {
     mode: Option<(String, i64)>,
     af: Option<f32>,
     rf: Option<f32>,
+    sql: Option<f32>,
     mute: Option<bool>,
     anf: Option<bool>,
     agc: Option<i32>,
@@ -242,6 +249,7 @@ impl Pending {
             Cmd::Mode { mode, passband } => self.mode = Some((mode, passband)),
             Cmd::Af(v) => self.af = Some(v),
             Cmd::Rf(v) => self.rf = Some(v),
+            Cmd::Sql(v) => self.sql = Some(v),
             Cmd::Mute(on) => self.mute = Some(on),
             Cmd::Anf(on) => self.anf = Some(on),
             Cmd::Agc(value) => self.agc = Some(value),
@@ -280,6 +288,11 @@ impl Pending {
             && accepted("set the RF gain", rig.set_level("RF", v as f64))?
         {
             state.rf = v;
+        }
+        if let Some(v) = self.sql
+            && accepted("set the squelch", rig.set_level("SQL", v as f64))?
+        {
+            state.sql = v;
         }
         if let Some(on) = self.mute
             && accepted("set mute", rig.set_func("MUTE", on))?

@@ -40,6 +40,23 @@ impl Group {
     }
 }
 
+/// Filter width, in Hz, that the filter dial comes back to for a rigctld
+/// mode. `None` leaves the choice to the rig.
+///
+/// A rig cannot be relied on for this: asked for its default width in the
+/// mode it is already in, sdroxide keeps the current width.
+pub fn default_width(mode: &str) -> Option<i64> {
+    match mode {
+        "CW" | "CWR" => Some(500),
+        "USB" | "LSB" => Some(2_700),
+        "AM" | "SAM" => Some(6_000),
+        "FM" => Some(16_000),
+        "WFM" => Some(192_000),
+        "PKTUSB" | "PKTLSB" => Some(3_100),
+        _ => None,
+    }
+}
+
 /// Index of the group that contains the rig's mode, if any.
 pub fn group_of(mode: &str) -> Option<usize> {
     GROUPS.iter().position(|g| g.position(mode).is_some())
@@ -124,6 +141,17 @@ mod tests {
     const CW: usize = 0;
     const SSB: usize = 1;
     const FM: usize = 3;
+
+    #[test]
+    fn every_mode_on_a_key_has_a_default_width() {
+        for group in GROUPS {
+            for variant in group.variants {
+                assert!(variant.mode.is_none_or(|mode| default_width(mode).is_some()), "{}", variant.label);
+            }
+        }
+        assert_eq!(default_width("CWR"), Some(500));
+        assert_eq!(default_width("RTTY"), None);
+    }
 
     #[test]
     fn finds_the_group_of_a_mode() {

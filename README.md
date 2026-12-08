@@ -194,7 +194,7 @@ Its messages go to the journal: `journalctl --user -u rigdeck`.
 | Dial 1 | Tune, by the current step | Next step: 10 Hz, 100 Hz, 1 kHz, 10 kHz, 100 kHz, 1 MHz |
 | Dial 2 | Volume | Mute on or off; held two seconds, quit |
 | Dial 3 | Filter width | Back to the mode's default width |
-| Dial 4 | RF gain | — |
+| Dial 4 | RF gain or squelch | Switch between RF gain and squelch |
 
 The upper keys select the mode. Each key holds a group of related modes, shown one
 over the other: a first press recalls the mode last used in the group, and
@@ -252,7 +252,11 @@ sideband that was chosen.
 
 The touch strip shows, above each dial: the mode over the frequency and the
 tuning step, the volume, the IF filter width, and the S-meter with the RF
-gain.
+gain or the squelch, whichever the fourth dial currently sets.
+
+The default widths the third dial comes back to are rigdeck's own: 500 Hz
+for CW, 2.7 kHz for SSB, 6 kHz for AM and SAM, 16 kHz for NFM and 192 kHz
+for WFM.
 
 ## Protocol notes
 

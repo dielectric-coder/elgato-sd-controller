@@ -136,7 +136,7 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 | 1 | Tune by the step | Next step, 10 Hz to 1 MHz | Mode, frequency, step |
 | 2 | Volume | Mute; held 2 s, quit | `VOLUME`, bar, percentage or `MUTE` |
 | 3 | Filter width | Mode's default width | `IF WIDTH`, gauge, width |
-| 4 | RF gain | | S reading, bar, RF gain |
+| 4 | RF gain or squelch | Switch between the two | S reading, bar, RF gain or squelch |
 
 - **Three rows, shared by the four zones:** a label row (30 px), a gauge row
   and a value row (26 px). The frequency sits on the gauge row, in amber.
@@ -144,6 +144,15 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
   the rig's name otherwise, so a mode with no key is still shown.
 - **IF width gauge:** logarithmic, 50 Hz to 250 kHz, the same for every
   mode: about a quarter for 500 Hz, half for 2.7 kHz, nearly full for WFM.
+- **Default width** (`modes::default_width`): the push of the filter dial
+  sends rigdeck's own width for the mode (CW 500, SSB 2700, AM/SAM 6000, FM
+  16000, WFM 192000, PKT 3100 Hz). It used to send passband 0, which did
+  nothing on sdroxide: asked for the default width in the mode it is
+  already in, sdroxide keeps the current width (`M SAM 0` left 1500 Hz in
+  place).
+- **Fourth dial:** a push switches it between RF gain (`L RF`) and squelch
+  (`L SQL`, 0 to 1, checked on sdroxide). The zone's bottom line shows the
+  one in use. The choice is not kept across restarts.
 - **Filter dial:** steps of 50 Hz in CW, 100 Hz otherwise, and 1 kHz above
   20 kHz; its ceiling is 250 kHz so that WFM's 192 kHz is not clamped.
 
@@ -165,7 +174,7 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 ### Polling
 
 Every 150 ms: frequency and signal strength. Every 600 ms: VFO, mode and
-width, volume, RF gain, mute, ANF, AGC. After a change of VFO or mode,
+width, volume, RF gain, squelch, mute, ANF, AGC. After a change of VFO or mode,
 everything is read back at once. Whatever the rig refuses to report is no
 longer asked for.
 
