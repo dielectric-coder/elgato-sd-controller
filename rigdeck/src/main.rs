@@ -33,15 +33,17 @@ const DIAL_RF_GAIN: u8 = 3;
 const KEY_VFO: u8 = 4;
 const VFOS: [(&str, &str); 2] = [("VFO A", "VFOA"), ("VFO B", "VFOB")];
 
-/// Key that changes band: a short press goes up, holding it goes down.
-const KEY_BAND: u8 = 5;
-/// How long the band key must be held to go down instead of up.
-const LONG_PRESS: Duration = Duration::from_millis(400);
+/// Key that shows the next page of keys. It is the same on every page.
+const KEY_PAGE: u8 = 7;
+const PAGE_COUNT: usize = 2;
+/// Keys of the second page: one over the other at the left of the deck.
+const KEY_BAND_UP: u8 = 0;
+const KEY_BAND_DOWN: u8 = 4;
 
 /// Key that turns the automatic notch filter on or off.
-const KEY_ANF: u8 = 6;
+const KEY_ANF: u8 = 5;
 /// Key that steps through the AGC settings.
-const KEY_AGC: u8 = 7;
+const KEY_AGC: u8 = 6;
 /// AGC settings in the order the key steps through them, with the number
 /// Hamlib gives each.
 const AGC: [(i32, &str); 4] = [(0, "OFF"), (2, "FAST"), (5, "MED"), (3, "SLOW")];
@@ -118,8 +120,8 @@ struct App {
     touched: Touched,
     step: usize,
     mode_keys: ModeKeys,
-    /// When the band key went down, until its press has been acted on.
-    band_press: Option<Instant>,
+    /// Page of keys on display, from 0.
+    page: usize,
     cmds: Sender<Cmd>,
 }
 
@@ -131,7 +133,7 @@ impl App {
             touched: Touched::default(),
             step: DEFAULT_STEP,
             mode_keys: ModeKeys::new(),
-            band_press: None,
+            page: 0,
             cmds,
         }
     }
@@ -190,19 +192,26 @@ impl App {
         self.send(Cmd::Mode { mode, passband });
     }
 
-    /// Acts on what depends on time rather than on an event: the band key
-    /// goes down a band as soon as it has been held long enough.
-    fn tick(&mut self) {
-        if self.band_press.is_some_and(|since| since.elapsed() >= LONG_PRESS) {
-            self.band_press = None;
-            self.send(Cmd::Op("BAND_DOWN"));
-        }
-    }
-
     fn handle(&mut self, event: Event) {
-        if !self.rig.connected {
-            self.band_press = None;
+        // The page key works with or without a rig.
+        if event == Event::KeyDown(KEY_PAGE) {
+            self.page = (self.page + 1) % PAGE_COUNT;
             return;
+        }
+        if !self.rig.connected {
+            return;
+        }
+        // The dials work on every page; the keys depend on it. Those of the
+        // first page are handled with the dials below.
+        if self.page == 1 {
+            match event {
+                Event::KeyDown(KEY_BAND_UP) => self.send(Cmd::Op("BAND_UP")),
+                Event::KeyDown(KEY_BAND_DOWN) => self.send(Cmd::Op("BAND_DOWN")),
+                _ => {}
+            }
+            if matches!(event, Event::KeyDown(_) | Event::KeyUp(_)) {
+                return;
+            }
         }
         match event {
             Event::DialRotate { dial: DIAL_TUNE, delta } => {
@@ -250,14 +259,6 @@ impl App {
                 self.send(Cmd::Vfo(vfo.to_string()));
             }
 
-            Event::KeyDown(KEY_BAND) => self.band_press = Some(Instant::now()),
-            // Released before the long press was reached: a short press.
-            Event::KeyUp(KEY_BAND) => {
-                if self.band_press.take().is_some() {
-                    self.send(Cmd::Op("BAND_UP"));
-                }
-            }
-
             Event::KeyDown(KEY_ANF) => {
                 self.rig.anf = !self.rig.anf;
                 self.touched.anf = Some(Instant::now());
@@ -290,38 +291,39 @@ impl App {
         let connected = self.rig.connected;
         let current = group_of(&self.rig.mode);
         let mut keys: [KeyFace; 8] = Default::default();
-        for (key, group) in GROUPS.iter().enumerate() {
-            let chosen = self.mode_keys.shown_index(key);
-            let lines = group.variants.iter().enumerate().map(|(i, variant)| KeyLine {
-                label: variant.label.to_string(),
-                enabled: variant.mode.is_some(),
-                selected: variant.mode.is_some() && i == chosen,
+        if self.page == 0 {
+            for (key, group) in GROUPS.iter().enumerate() {
+                let chosen = self.mode_keys.shown_index(key);
+                let lines = group.variants.iter().enumerate().map(|(i, variant)| KeyLine {
+                    label: variant.label.to_string(),
+                    enabled: variant.mode.is_some(),
+                    selected: variant.mode.is_some() && i == chosen,
+                });
+                keys[key] = KeyFace { lines: lines.collect(), active: connected && current == Some(key) };
+            }
+            let lines = VFOS.iter().map(|&(label, name)| KeyLine {
+                label: label.to_string(),
+                enabled: connected && !self.rig.vfo.is_empty(),
+                selected: connected && self.rig.vfo == name,
             });
-            keys[key] = KeyFace { lines: lines.collect(), active: connected && current == Some(key) };
+            keys[KEY_VFO as usize] = KeyFace { lines: lines.collect(), active: false };
+            let anf = connected && self.rig.anf;
+            keys[KEY_ANF as usize] = setting_key("ANF", if anf { "ON" } else { "OFF" }, connected, anf);
+            let agc = self.rig.agc.filter(|_| connected);
+            let value = match agc {
+                Some(value) => match AGC.iter().find(|&&(v, _)| v == value) {
+                    Some(&(_, name)) => name.to_string(),
+                    None => value.to_string(),
+                },
+                None => "--".to_string(),
+            };
+            keys[KEY_AGC as usize] = setting_key("AGC", &value, agc.is_some(), agc.is_some_and(|v| v != 0));
+        } else {
+            keys[KEY_BAND_UP as usize] = setting_key("BAND", "\u{25b2}", connected, false);
+            keys[KEY_BAND_DOWN as usize] = setting_key("BAND", "\u{25bc}", connected, false);
         }
-        let lines = VFOS.iter().map(|&(label, name)| KeyLine {
-            label: label.to_string(),
-            enabled: connected && !self.rig.vfo.is_empty(),
-            selected: connected && self.rig.vfo == name,
-        });
-        keys[KEY_VFO as usize] = KeyFace { lines: lines.collect(), active: false };
-        let lines = ["BAND \u{25b2}", "BAND \u{25bc}"].map(|label| KeyLine {
-            label: label.to_string(),
-            enabled: connected,
-            selected: connected,
-        });
-        keys[KEY_BAND as usize] = KeyFace { lines: lines.into(), active: false };
-        let anf = connected && self.rig.anf;
-        keys[KEY_ANF as usize] = setting_key("ANF", if anf { "ON" } else { "OFF" }, connected, anf);
-        let agc = self.rig.agc.filter(|_| connected);
-        let value = match agc {
-            Some(value) => match AGC.iter().find(|&&(v, _)| v == value) {
-                Some(&(_, name)) => name.to_string(),
-                None => value.to_string(),
-            },
-            None => "--".to_string(),
-        };
-        keys[KEY_AGC as usize] = setting_key("AGC", &value, agc.is_some(), agc.is_some_and(|v| v != 0));
+        let page = format!("{}/{PAGE_COUNT}", self.page + 1);
+        keys[KEY_PAGE as usize] = setting_key("PAGE", &page, true, false);
         View { rig: &self.rig, addr, step: STEPS[self.step], keys }
     }
 }
@@ -365,7 +367,6 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
             timeout = Duration::ZERO;
         }
-        app.tick();
         while let Ok(state) = states.try_recv() {
             app.reported = state;
         }

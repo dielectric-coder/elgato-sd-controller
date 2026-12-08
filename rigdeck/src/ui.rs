@@ -19,9 +19,13 @@ const AMBER: Colour = [255, 190, 40];
 const GREEN: Colour = [60, 200, 90];
 const RED: Colour = [230, 60, 50];
 const KEY_IDLE: Colour = [30, 34, 48];
+/// Outline of a key whose setting is in use.
 const KEY_ACTIVE: Colour = [30, 110, 200];
-/// A mode of the active key that is not the current one.
-const KEY_ACTIVE_OTHER: Colour = [130, 175, 235];
+/// Thickness of that outline, and its distance from the edge of the key.
+const OUTLINE: u32 = 5;
+const OUTLINE_INSET: u32 = 3;
+/// Radius of the outline's outer corners.
+const OUTLINE_RADIUS: f32 = 16.0;
 const KEY_DISABLED: Colour = [16, 17, 22];
 const DIM: Colour = [85, 85, 92];
 
@@ -98,12 +102,11 @@ impl Ui {
 
     fn key_image(&self, face: &KeyFace) -> RgbImage {
         let usable = face.lines.iter().any(|line| line.enabled);
-        let (background, other) = match (usable, face.active) {
-            (false, _) => (KEY_DISABLED, DIM),
-            (true, true) => (KEY_ACTIVE, KEY_ACTIVE_OTHER),
-            (true, false) => (KEY_IDLE, GREY),
-        };
+        let (background, other) = if usable { (KEY_IDLE, GREY) } else { (KEY_DISABLED, DIM) };
         let mut img = RgbImage::from_pixel(KEY_SIZE, KEY_SIZE, Rgb(background));
+        if usable && face.active {
+            outline(&mut img, OUTLINE_INSET, OUTLINE, OUTLINE_RADIUS, KEY_ACTIVE);
+        }
         let row = KEY_SIZE as f32 / (face.lines.len() + 1) as f32;
         for (i, line) in face.lines.iter().enumerate() {
             let colour = match (line.enabled, line.selected) {
@@ -265,6 +268,32 @@ fn triangle(img: &mut RgbImage, cx: f32, cy: f32, width: f32, height: f32, up: b
         for x in (cx - half).round() as i32..(cx + half).round() as i32 {
             if x >= 0 && y >= 0 && (x as u32) < img.width() && (y as u32) < img.height() {
                 img.put_pixel(x as u32, y as u32, Rgb(colour));
+            }
+        }
+    }
+}
+
+/// Draws a frame `thickness` pixels wide, `inset` pixels inside the image,
+/// with outer corners rounded to `radius`. Its edges are smoothed.
+fn outline(img: &mut RgbImage, inset: u32, thickness: u32, radius: f32, colour: Colour) {
+    let (width, height) = img.dimensions();
+    let centre = (width as f32 / 2.0, height as f32 / 2.0);
+    let half = (centre.0 - inset as f32, centre.1 - inset as f32);
+    for y in 0..height {
+        for x in 0..width {
+            // Distance from the pixel's centre to the outer edge of the
+            // frame, negative inside it.
+            let dx = (x as f32 + 0.5 - centre.0).abs() - (half.0 - radius);
+            let dy = (y as f32 + 0.5 - centre.1).abs() - (half.1 - radius);
+            let outside = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
+            // Full inside the band between the two edges, fading over one
+            // pixel across each.
+            let coverage = (0.5 - outside).clamp(0.0, 1.0) * (0.5 + outside + thickness as f32).clamp(0.0, 1.0);
+            if coverage > 0.0 {
+                let pixel = img.get_pixel_mut(x, y);
+                for (channel, &target) in pixel.0.iter_mut().zip(&colour) {
+                    *channel = (*channel as f32 + (target as f32 - *channel as f32) * coverage) as u8;
+                }
             }
         }
     }

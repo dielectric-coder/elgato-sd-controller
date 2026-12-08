@@ -164,7 +164,7 @@ connection.
 The upper keys select the mode. Each key holds a group of related modes, shown one
 over the other: a first press recalls the mode last used in the group, and
 further presses step through the group. The key of the current mode is
-highlighted, and on every key the mode it stands for is drawn larger.
+outlined in blue, and on every key the mode it stands for is drawn larger.
 
 | Key | Choices | Sent to the rig |
 |---|---|---|
@@ -173,20 +173,29 @@ highlighted, and on every key the mode it stands for is drawn larger.
 | 3 | AM / SAM | `AM`, `SAM` |
 | 4 | WFM / NFM | `WFM`, `FM` |
 | 5 | VFO A / VFO B | `VFOA`, `VFOB` |
-| 6 | Band ▲ / band ▼ | `BAND_UP`, `BAND_DOWN` |
-| 7 | ANF on / off | function `ANF` |
-| 8 | AGC: off, fast, medium, slow | level `AGC`: 0, 2, 5, 3 |
+| 6 | ANF on / off | function `ANF` |
+| 7 | AGC: off, fast, medium, slow | level `AGC`: 0, 2, 5, 3 |
+| 8 | Next page | nothing |
 
 Key 5, the first of the lower row, switches between the two VFOs and shows
 which one is in use. It is dimmed when the rig does not report its VFO.
 
-Key 6 changes band: a short press goes up a band, holding the key for 0.4
-second goes down a band. sdroxide only changes band from inside an amateur
-band and refuses elsewhere, on a broadcast band for instance; rigdeck then
-tunes to the nearest amateur band in that direction itself.
+Key 8 shows the next page of keys and stays in place on every page. The
+dials and the touch strip are the same on every page. The table above is
+page 1; page 2 has two keys so far:
 
-Key 7 turns the automatic notch filter on or off, and key 8 steps through the
-AGC settings. Each shows its current value and is highlighted while the
+| Key | Function | Sent to the rig |
+|---|---|---|
+| 1 | Band ▲ | `BAND_UP` |
+| 5 | Band ▼ | `BAND_DOWN` |
+
+They sit one over the other at the left of the deck. sdroxide only changes
+band from inside an amateur band and refuses elsewhere, on a broadcast band
+for instance; rigdeck then tunes to the nearest amateur band in that
+direction itself.
+
+Key 6 turns the automatic notch filter on or off, and key 7 steps through the
+AGC settings. Each shows its current value and is outlined in blue while the
 setting is on.
 
 sdroxide answers `CW` for both CW sidebands; the key then keeps showing the

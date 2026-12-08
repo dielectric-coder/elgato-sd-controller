@@ -48,21 +48,26 @@ As of 2026-12-07. rigdeck has only been run against sdroxide.
 | 3 | AM / SAM | Mode group: `AM`, `SAM` |
 | 4 | WFM / NFM | Mode group: `WFM`, `FM` |
 | 5 | VFO A / VFO B | `V VFOA` / `V VFOB`, read with `v` |
-| 6 | Band ▲ / band ▼ | Short press `G BAND_UP`; held 0.4 s `G BAND_DOWN` |
-| 7 | ANF | `U ANF 0` / `U ANF 1` |
-| 8 | AGC | `L AGC`: 0 off, 2 fast, 5 medium, 3 slow, in that order |
+| 6 | ANF | `U ANF 0` / `U ANF 1` |
+| 7 | AGC | `L AGC`: 0 off, 2 fast, 5 medium, 3 slow, in that order |
+| 8 | Page | Shows the next page of keys; sends nothing |
 
 - **Mode groups** (`modes.rs`): a first press recalls the mode last used in
   the group, further presses step through it. The two modes are drawn one
-  over the other, the chosen one larger. The key of the current mode is blue.
+  over the other, the chosen one larger. The key of the current mode has a blue outline, as do ANF when on and AGC
+  when not off.
 - **Pinned choice:** a variant chosen from the key stays on display until the
   rig reports that very mode or leaves the group. This is what keeps CWL
   shown while sdroxide answers `CW` for both sidebands.
-- **Band key fallback** (`worker.rs`): when the rig refuses the operation,
+- **Pages:** the page key is the same on every page. The table above is
+  page 1. Page 2 has band up on key 1 and band down on key 5, one over the
+  other (`G BAND_UP`, `G BAND_DOWN`); its other keys are empty. Dials and
+  touch strip do not change with the page.
+- **Band fallback** (`worker.rs`): when the rig refuses a band change,
   rigdeck tunes to the nearest amateur band in that direction, using its own
   table (160 m to 6 m, one landing frequency per band, no 60 m). The mode is
   left as it is.
-- **Arrows** on the band key are drawn as triangles: Noto Sans Bold has no
+- **Arrows** on the band keys are drawn as triangles: Noto Sans Bold has no
   arrow glyphs.
 - **Dimmed keys:** the VFO key when the rig does not report its VFO, the AGC
   key when it does not report its AGC.
@@ -105,10 +110,9 @@ longer asked for.
   rigctld or TCI. sdroxide's bindable actions (keyboard, mouse, MIDI) are the
   only other route seen, and only "previous / next everyday mode" was found
   documented there.
-- **Other radios:** see [Design implications](#design-implications). Keys 5
-  to 8 all use commands the FTX-1 has; the FDM-DUO has no band up/down (the
-  fallback covers it) and Hamlib's backend for it sends AGC and notch
-  commands the radio ignores.
+- **Other radios:** see [Design implications](#design-implications). The VFO,
+  ANF and AGC keys all use commands the FTX-1 has; Hamlib's backend for the
+  FDM-DUO sends AGC and notch commands the radio ignores.
 
 ## Commands by function
 
