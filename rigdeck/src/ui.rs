@@ -298,10 +298,12 @@ pub fn format_freq(hz: u64) -> String {
     out
 }
 
-/// Formats a width or a step: `500 Hz`, `2.4 kHz`, `10 kHz`.
+/// Formats a width or a step: `500 Hz`, `2.4 kHz`, `10 kHz`, `1 MHz`.
 pub fn format_hz(hz: u64) -> String {
     if hz < 1000 {
         format!("{hz} Hz")
+    } else if hz >= 1_000_000 && hz.is_multiple_of(1_000_000) {
+        format!("{} MHz", hz / 1_000_000)
     } else if hz.is_multiple_of(1000) {
         format!("{} kHz", hz / 1000)
     } else {
@@ -365,6 +367,8 @@ mod tests {
         assert_eq!(format_hz(2400), "2.4 kHz");
         assert_eq!(format_hz(2750), "2.75 kHz");
         assert_eq!(format_hz(100_000), "100 kHz");
+        assert_eq!(format_hz(1_000_000), "1 MHz");
+        assert_eq!(format_hz(1_500_000), "1500 kHz");
     }
 
     #[test]

@@ -71,7 +71,7 @@ As of 2026-12-07. rigdeck has only been run against sdroxide.
 
 | Dial | Turn | Push | Zone above it |
 |---|---|---|---|
-| 1 | Tune by the step | Next step, 10 Hz to 100 kHz | Frequency, step |
+| 1 | Tune by the step | Next step, 10 Hz to 1 MHz | Frequency, step |
 | 2 | Volume | Mute | `VOLUME`, bar, percentage or `MUTE` |
 | 3 | Filter width | Mode's default width | `IF WIDTH`, gauge, width |
 | 4 | RF gain | | S reading, bar, RF gain |

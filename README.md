@@ -135,6 +135,7 @@ cargo run -p rigdeck
 | Option | Purpose |
 |---|---|
 | `--rig HOST:PORT` | Server to control. Default: `127.0.0.1:4532`. |
+| `--brightness PERCENT` | Brightness of the keys and touch strip, 0 to 100. Default: left as it is. |
 | `--font FILE` | TrueType or OpenType font for the display. Default: the system's bold sans-serif font, found with `fc-match`. |
 
 If the radio cannot be reached, the touch strip shows **NO RIG** and rigdeck
@@ -155,7 +156,7 @@ connection.
 
 | Control | Turn | Push |
 |---|---|---|
-| Dial 1 | Tune, by the current step | Next step: 10 Hz, 100 Hz, 1 kHz, 10 kHz, 100 kHz |
+| Dial 1 | Tune, by the current step | Next step: 10 Hz, 100 Hz, 1 kHz, 10 kHz, 100 kHz, 1 MHz |
 | Dial 2 | Volume | Mute on or off |
 | Dial 3 | Filter width | Back to the mode's default width |
 | Dial 4 | RF gain | — |

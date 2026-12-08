@@ -21,7 +21,7 @@ use worker::{Cmd, RigState};
 const DEFAULT_RIG: &str = "127.0.0.1:4532";
 
 /// Tuning steps in Hz, cycled by pushing the tuning dial.
-const STEPS: [u64; 5] = [10, 100, 1_000, 10_000, 100_000];
+const STEPS: [u64; 6] = [10, 100, 1_000, 10_000, 100_000, 1_000_000];
 const DEFAULT_STEP: usize = 1;
 
 const DIAL_TUNE: u8 = 0;
@@ -55,24 +55,36 @@ const MAX_PASSBAND: i64 = 250_000;
 const HOLD: Duration = Duration::from_millis(400);
 
 const USAGE: &str = "\
-Usage: rigdeck [--rig HOST:PORT] [--font FILE]
+Usage: rigdeck [--rig HOST:PORT] [--brightness PERCENT] [--font FILE]
 
   --rig HOST:PORT  rigctld-compatible server to control (default 127.0.0.1:4532)
+  --brightness PERCENT
+                   brightness of the keys and touch strip, 0 to 100
+                   (default: left as it is)
   --font FILE      TrueType or OpenType font for the display
                    (default: the system's bold sans-serif font)";
 
 struct Args {
     rig: String,
+    /// Brightness in percent; `None` leaves the device as it is.
+    brightness: Option<u8>,
     font: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Option<Args>, String> {
-    let mut args = Args { rig: DEFAULT_RIG.to_string(), font: None };
+    let mut args = Args { rig: DEFAULT_RIG.to_string(), brightness: None, font: None };
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or(format!("{word} needs a value"));
         match word.as_str() {
             "--rig" => args.rig = value()?,
+            "--brightness" => {
+                let text = value()?;
+                match text.parse::<u8>() {
+                    Ok(percent) if percent <= 100 => args.brightness = Some(percent),
+                    _ => return Err(format!("--brightness takes a number from 0 to 100, not {text}")),
+                }
+            }
             "--font" => args.font = Some(PathBuf::from(value()?)),
             "-h" | "--help" => return Ok(None),
             _ => return Err(format!("unknown argument {word}\n{USAGE}")),
@@ -331,6 +343,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     };
     let mut deck = StreamDeckPlus::open()?;
+    if let Some(percent) = args.brightness {
+        deck.set_brightness(percent)?;
+    }
     let mut ui = Ui::new(args.font.as_deref())?;
     let (cmds, states) = worker::spawn(args.rig.clone());
     let mut app = App::new(cmds);
