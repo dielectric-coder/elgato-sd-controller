@@ -168,25 +168,37 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
   `Restart=always` and no start limit, so the long press restarts rigdeck
   and an unplugged deck is retried every three seconds. It is not installed
   by anything in the repository; the README gives the commands.
+- **On the development machine** the service is installed and enabled, with
+  `--region 2 --brightness 70` on its `ExecStart` line, and runs the binary
+  from `cargo install --path rigdeck`. After a code change: install again,
+  then restart the service. `cargo run -p rigdeck` must not be used while
+  the service runs, as both would drive the deck.
 - A deck that is unplugged still ends rigdeck with an error, without the
   clean exit: the band memory of the last two seconds is then lost.
 
 ### Polling
 
 Every 150 ms: frequency and signal strength. Every 600 ms: VFO, mode and
-width, volume, RF gain, squelch, mute, ANF, AGC. After a change of VFO or mode,
-everything is read back at once. Whatever the rig refuses to report is no
+width, volume, RF gain, squelch, mute, ANF, AGC. After a change of VFO or
+mode, everything is read back at once. Whatever the rig refuses to report is no
 longer asked for.
 
 ### Left out, and open questions
 
-- **Not confirmed working:** the long press on the volume dial and the
-  service unit, which were not run. The clean exit on a stop signal was
-  tried once: exit code 0 after the `stopping` message.
-- **Also not confirmed working:** the band keys and their frequency memory (the
-  jump to FM and its switch to WFM in particular), and 2 m and 70 cm. During development they were compiled,
-  unit-tested and started against the deck, but no result of pressing them
-  was recorded.
+- **Confirmed through the service:** it starts rigdeck, connects to
+  sdroxide, and a `systemctl --user restart` goes through the clean exit
+  (`stopping` in the journal).
+- **Confirmed on the deck by the user (2026-12-08):** the squelch on the
+  fourth dial, the width reset on the filter dial, and the band keys.
+- **Not confirmed working**, as no result of trying them was recorded: the
+  long press on the volume dial, the band memory across a restart, the
+  jump to FM and its switch to WFM, and 2 m and 70 cm.
+- **LNA and IF gain in dB were asked for and dropped.** sdroxide's rigctld
+  server has no such levels (`LNA`, `IF`, `PREAMP`, `ATT` answer
+  `RPRT -11`). The only place found is sdroxide's own
+  `~/.config/sdroxide/session.json` (`gains`: `LNA` and `IF` in dB), which
+  it rewrites about every ten seconds, too slowly for a display that
+  follows the dial. See [sdroxide in detail](#sdroxide-in-detail).
 - **Removed keys:** DATAL/DATAU (`PKTLSB`, `PKTUSB` work on sdroxide), and
   DRM/RADE and PKTHF/PKT, which sdroxide's rigctld server cannot select.
   Narrow FM is back, on the WFM key. The old band keys (one per band) are
@@ -345,6 +357,20 @@ Band up and down, tried on the running server:
 
 AGC, tried with `L AGC n` for n from 0 to 7: only 0 (off), 2 (fast), 5
 (medium) and 3 (slow) exist. 1 reads back as 2, 4 and 6 as 5, 7 as 3.
+
+RF gain and squelch, tried on the running server with an SDRplay receiver:
+
+- `L RF` moves the receiver's LNA state: the level is quantised to twenty
+  values, n/19 (0.5 reads back 0.526316). It does not touch the IF gain.
+  `session.json` showed LNA 0 dB at 1.0 and went down to at least −19 dB
+  as the level was lowered; the file lags, so no exact mapping was taken,
+  and it depends on the receiver and the band anyway.
+- `L SQL` takes 0 to 1 and reads back as sent.
+
+Filter width: `M <mode> 0` in the mode the rig is already in keeps the
+current width (`M SAM 0` left 1500 Hz in place). The default width only
+comes with a change of mode, and sdroxide then recalls the width last used
+in that mode (SAM came back at 10000 Hz, not the advertised 6000).
 
 Mode selection, tried with `M <mode> 0` on the running server:
 
@@ -520,7 +546,7 @@ Other commands of interest for a control surface: `TI` (TX audio input),
 - **sdroxide:** queried on a running sdroxide 1.8.0. Every read command
   listed was answered by it. Of the set commands, only those rigdeck uses
   were exercised: `F`, `M`, `V`, `G BAND_UP`, `G BAND_DOWN` (by hand; rigdeck
-  no longer sends them), `L AF`, `L RF`,
+  no longer sends them), `L AF`, `L RF`, `L SQL`,
   `L AGC`, `U MUTE`, `U ANF`. The rest come from the
   rigctld section of sdroxide's manual.
 - **Hamlib:** capability lists from `rigctl -m 1051 -u` and
