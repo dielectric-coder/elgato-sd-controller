@@ -53,7 +53,8 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 |---|---|
 | `main.rs` | Options, key and dial handling, pages, what each key shows |
 | `modes.rs` | Mode groups and the memory of each mode key |
-| `bands.rs` | Amateur and broadcast band tables per ITU region |
+| `bands.rs` | Band tables per ITU region, last frequency of each band |
+| `store.rs` | Band memory file: read at startup, written after changes |
 | `worker.rs` | Thread that owns the rig: commands, polling, reconnection |
 | `rigctl.rs` | Client for the rigctld protocol |
 | `ui.rs` | Drawing of the keys and of the touch strip |
@@ -87,21 +88,36 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 
 | Key | Function | How it works |
 |---|---|---|
-| 1 | HAM ▲ | `G BAND_UP`, or rigdeck's amateur table if refused |
-| 5 | HAM ▼ | `G BAND_DOWN`, or rigdeck's amateur table if refused |
-| 2 | BCB ▲ | Frequency from rigdeck's broadcast table |
-| 6 | BCB ▼ | Frequency from rigdeck's broadcast table |
+| 1 | HAM ▲ | Frequency from rigdeck's amateur table and memory |
+| 5 | HAM ▼ | Frequency from rigdeck's amateur table and memory |
+| 2 | BCB ▲ | Frequency from rigdeck's broadcast table and memory |
+| 6 | BCB ▼ | Frequency from rigdeck's broadcast table and memory |
 | 3, 4, 7 | empty | |
 | 8 | Page | Same key as on page 1 |
 
 - **Pages:** there are two. The page key is in the same place on every page
   and works without a rig. Dials and touch strip do not change with the
   page. Each band pair is one key over the other.
-- **Amateur band keys:** when the rig refuses (`worker.rs`), rigdeck tunes
-  to the nearest amateur band in that direction from its own table. The mode
-  is left as it is.
-- **Broadcast band keys** never ask the rig. The mode is kept, except WFM on
-  arriving on the FM band and AM on leaving it in WFM.
+- **Band keys never use the rig's own band change.** rigdeck picks the
+  band from its tables and sends a frequency (`F`). `G BAND_UP` /
+  `G BAND_DOWN` were used at first and dropped: sdroxide refuses them
+  outside the amateur bands, the FDM-DUO has none, and rigdeck could not
+  give them its own memory. The amateur keys keep the mode; the broadcast
+  keys too, except WFM on arriving on the FM band and AM on leaving it in
+  WFM.
+- **Last frequency per band** (`bands::Memory`): every pass of the main
+  loop notes the displayed frequency for the band it falls in, so tuning by
+  dial, by band key or on the radio all count. A band key lands on that
+  frequency, or on the band's middle if the band was not visited. Amateur
+  and broadcast bands have separate memories; both VFOs share them. Only
+  the frequency is remembered, not the mode.
+- **Band memory on disk** (`store.rs`): `$XDG_STATE_HOME/rigdeck/bands`, or
+  `~/.local/state/rigdeck/bands`. Plain text, one line per band:
+  `R2 ham 14000000 14074000` (region, `ham` or `bcb`, lower edge of the
+  band, frequency). Read at startup, written two seconds after the last
+  change, by replacing the file in one step. Each region keeps its own
+  lines. rigdeck has no clean shutdown (it is stopped with Ctrl-C), so a
+  change made in the last two seconds is lost.
 - **Band tables** (`bands.rs`) exist per ITU region. Amateur: 160 m to
   70 cm, 60 m included. Broadcast: long wave (region 1 only), medium wave,
   120 m to 11 m, FM. Regional differences that are encoded: 160, 80, 40,
@@ -135,15 +151,14 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 ### Polling
 
 Every 150 ms: frequency and signal strength. Every 600 ms: VFO, mode and
-width, volume, RF gain, mute, ANF, AGC. After a change of VFO, band or mode,
+width, volume, RF gain, mute, ANF, AGC. After a change of VFO or mode,
 everything is read back at once. Whatever the rig refuses to report is no
 longer asked for.
 
 ### Left out, and open questions
 
-- **Not confirmed working:** the broadcast band keys (the jump to FM and
-  its switch to WFM in particular), the amateur fallback from outside an
-  amateur band, and 2 m and 70 cm. During development they were compiled,
+- **Not confirmed working:** the band keys and their frequency memory (the
+  jump to FM and its switch to WFM in particular), and 2 m and 70 cm. During development they were compiled,
   unit-tested and started against the deck, but no result of pressing them
   was recorded.
 - **Removed keys:** DATAL/DATAU (`PKTLSB`, `PKTUSB` work on sdroxide), and
@@ -248,8 +263,8 @@ Common to all three: LSB, USB, CW, CW reverse, FM, AM.
 - **Mute exists only on sdroxide.** On the radios, the nearest equivalent is
   setting the volume to zero and remembering the previous value.
 - **Band up / down is missing on the FDM-DUO**, and sdroxide refuses it
-  outside the amateur bands. rigdeck falls back to its own band table when
-  the operation is refused, so it does not depend on it.
+  outside the amateur bands. rigdeck changes band by setting the frequency
+  from its own tables, so it does not depend on it.
 
 The open question these notes are meant to inform: keep a single rigctld
 client and accept Hamlib's coverage of each radio, or give rigdeck a radio
@@ -478,7 +493,8 @@ Other commands of interest for a control surface: `TI` (TX audio input),
 
 - **sdroxide:** queried on a running sdroxide 1.8.0. Every read command
   listed was answered by it. Of the set commands, only those rigdeck uses
-  were exercised: `F`, `M`, `V`, `G BAND_UP`, `G BAND_DOWN`, `L AF`, `L RF`,
+  were exercised: `F`, `M`, `V`, `G BAND_UP`, `G BAND_DOWN` (by hand; rigdeck
+  no longer sends them), `L AF`, `L RF`,
   `L AGC`, `U MUTE`, `U ANF`. The rest come from the
   rigctld section of sdroxide's manual.
 - **Hamlib:** capability lists from `rigctl -m 1051 -u` and

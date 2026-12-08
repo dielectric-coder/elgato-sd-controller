@@ -4,6 +4,7 @@
 mod bands;
 mod modes;
 mod rigctl;
+mod store;
 mod ui;
 mod worker;
 
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use elgato_sd_controller::{Event, StreamDeckPlus};
 
-use bands::Region;
+use bands::{Memory, Region};
 use modes::{GROUPS, ModeKeys, group_of};
 use ui::{KeyFace, KeyLine, Ui, View};
 use worker::{Cmd, RigState};
@@ -60,6 +61,10 @@ const MAX_PASSBAND: i64 = 250_000;
 /// After a local change, how long the rig's own reports of that value are
 /// ignored, so the display does not jump back while the change is in flight.
 const HOLD: Duration = Duration::from_millis(400);
+
+/// How long the band memory waits, after changing, before it is written to
+/// disk, so that spinning the dial does not write at every step.
+const SAVE_DELAY: Duration = Duration::from_secs(2);
 
 const USAGE: &str = "\
 Usage: rigdeck [--rig HOST:PORT] [--region 1|2|3] [--brightness PERCENT]
@@ -136,12 +141,26 @@ struct App {
     mode_keys: ModeKeys,
     /// Page of keys on display, from 0.
     page: usize,
+    /// Last frequency used on each amateur band and on each broadcast band.
+    ham: Memory,
+    broadcast: Memory,
     region: Region,
+    /// File the band memory is kept in, if a place for it was found.
+    store: Option<PathBuf>,
+    /// When the band memory last changed, while that is not yet on disk.
+    unsaved: Option<Instant>,
     cmds: Sender<Cmd>,
 }
 
 impl App {
-    fn new(cmds: Sender<Cmd>, region: Region) -> Self {
+    fn new(cmds: Sender<Cmd>, region: Region, store: Option<PathBuf>) -> Self {
+        let mut ham = Memory::new(region.ham());
+        let mut broadcast = Memory::new(region.broadcast());
+        if let Some(path) = &store
+            && let Err(e) = store::load(path, region, &mut ham, &mut broadcast)
+        {
+            eprintln!("cannot read the band memory {}: {e}", path.display());
+        }
         Self {
             rig: RigState::default(),
             reported: RigState::default(),
@@ -149,7 +168,11 @@ impl App {
             step: DEFAULT_STEP,
             mode_keys: ModeKeys::new(),
             page: 0,
+            ham,
+            broadcast,
             region,
+            store,
+            unsaved: None,
             cmds,
         }
     }
@@ -186,7 +209,28 @@ impl App {
             self.rig.agc = reported.agc;
         }
         if reported.connected {
+            // The frequency on display, so that tuning with the dial counts
+            // at once, as does tuning on the radio itself.
+            let ham = self.ham.observe(self.rig.freq);
+            let broadcast = self.broadcast.observe(self.rig.freq);
+            if ham || broadcast {
+                self.unsaved = Some(Instant::now());
+            }
             self.mode_keys.observe(&reported.mode);
+        }
+    }
+
+    /// Writes the band memory to disk once it has stopped changing.
+    fn save_when_due(&mut self) {
+        if self.unsaved.is_none_or(|since| since.elapsed() < SAVE_DELAY) {
+            return;
+        }
+        self.unsaved = None;
+        if let Some(path) = &self.store
+            && let Err(e) = store::save(path, self.region, &self.ham, &self.broadcast)
+        {
+            eprintln!("cannot save the band memory {}: {e}; no longer trying", path.display());
+            self.store = None;
         }
     }
 
@@ -208,11 +252,19 @@ impl App {
         self.send(Cmd::Mode { mode, passband });
     }
 
-    /// Tunes to the next broadcast band up or down. Rigs have no command
-    /// for this, so the frequency comes from rigdeck's own table.
+    /// Tunes to the next amateur band up or down, at the frequency last
+    /// used there. The mode is kept.
+    fn ham_band(&mut self, up: bool) {
+        if let Some((_, hz)) = self.ham.step(self.rig.freq, up) {
+            self.set_freq(hz);
+        }
+    }
+
+    /// Tunes to the next broadcast band up or down, at the frequency last
+    /// used there.
     fn broadcast_band(&mut self, up: bool) {
-        let Some(band) = bands::beside(self.region.broadcast(), self.rig.freq, up) else { return };
-        self.set_freq(band.land());
+        let Some((band, hz)) = self.broadcast.step(self.rig.freq, up) else { return };
+        self.set_freq(hz);
         // FM broadcast needs wide FM, which is of no use anywhere else. Any
         // other mode is kept: AM or SAM is the listener's choice.
         let fm = band.is_fm_broadcast();
@@ -236,8 +288,8 @@ impl App {
         // first page are handled with the dials below.
         if self.page == 1 {
             match event {
-                Event::KeyDown(KEY_HAM_UP) => self.send(Cmd::Op("BAND_UP")),
-                Event::KeyDown(KEY_HAM_DOWN) => self.send(Cmd::Op("BAND_DOWN")),
+                Event::KeyDown(KEY_HAM_UP) => self.ham_band(true),
+                Event::KeyDown(KEY_HAM_DOWN) => self.ham_band(false),
                 Event::KeyDown(KEY_BCB_UP) => self.broadcast_band(true),
                 Event::KeyDown(KEY_BCB_DOWN) => self.broadcast_band(false),
                 _ => {}
@@ -389,8 +441,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         deck.set_brightness(percent)?;
     }
     let mut ui = Ui::new(args.font.as_deref())?;
-    let (cmds, states) = worker::spawn(args.rig.clone(), args.region.ham());
-    let mut app = App::new(cmds, args.region);
+    let (cmds, states) = worker::spawn(args.rig.clone());
+    let store = store::default_path();
+    if store.is_none() {
+        eprintln!("no home directory found: the band memory will not be saved");
+    }
+    let mut app = App::new(cmds, args.region, store);
     eprintln!("Stream Deck Plus at {}, rig at {}", deck.path().display(), args.rig);
 
     loop {
@@ -411,6 +467,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             app.reported = state;
         }
         app.merge();
+        app.save_when_due();
         ui.draw(&mut deck, &app.view(&args.rig))?;
     }
 }

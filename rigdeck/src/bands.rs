@@ -25,6 +25,15 @@ impl Region {
         }
     }
 
+    /// Name of the region, as written in the saved band memory.
+    pub fn label(self) -> &'static str {
+        match self {
+            Region::R1 => "R1",
+            Region::R2 => "R2",
+            Region::R3 => "R3",
+        }
+    }
+
     /// Amateur bands, 160 m to 70 cm.
     pub fn ham(self) -> &'static [Band] {
         match self {
@@ -176,10 +185,57 @@ const BROADCAST_R3: &[Band] = &[
     khz(87_000, 108_000),
 ];
 
-/// The first band of `table` entirely above `freq`, or entirely below it.
-/// From inside a band, that is the next band in that direction.
-pub fn beside(table: &'static [Band], freq: u64, up: bool) -> Option<&'static Band> {
-    if up { table.iter().find(|band| band.low > freq) } else { table.iter().rev().find(|band| band.high < freq) }
+/// Index of the first band of `table` entirely above `freq`, or entirely
+/// below it. From inside a band, that is the next band in that direction.
+fn beside(table: &[Band], freq: u64, up: bool) -> Option<usize> {
+    if up { table.iter().position(|band| band.low > freq) } else { table.iter().rposition(|band| band.high < freq) }
+}
+
+/// Steps through the bands of a table, remembering the last frequency used
+/// on each so that coming back to a band returns to it.
+pub struct Memory {
+    table: &'static [Band],
+    last: Vec<Option<u64>>,
+}
+
+impl Memory {
+    pub fn new(table: &'static [Band]) -> Self {
+        Self { table, last: vec![None; table.len()] }
+    }
+
+    /// Notes the frequency the rig is on. Call it whenever it may have
+    /// changed, however it was changed. Returns whether this changed what
+    /// is remembered.
+    pub fn observe(&mut self, freq: u64) -> bool {
+        match self.table.iter().position(|band| band.low <= freq && freq <= band.high) {
+            Some(index) if self.last[index] != Some(freq) => {
+                self.last[index] = Some(freq);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What is remembered, as (lower edge of the band, frequency) pairs.
+    pub fn entries(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.table.iter().zip(&self.last).filter_map(|(band, last)| Some((band.low, (*last)?)))
+    }
+
+    /// Puts back a frequency read from a saved memory. It is ignored
+    /// unless a band starts at `low` and holds `freq`.
+    pub fn restore(&mut self, low: u64, freq: u64) {
+        if let Some(index) = self.table.iter().position(|band| band.low == low && freq <= band.high && freq >= low) {
+            self.last[index] = Some(freq);
+        }
+    }
+
+    /// The next band up or down from `freq`, with the frequency to tune to:
+    /// the last one used there, or the band's own landing frequency.
+    pub fn step(&self, freq: u64, up: bool) -> Option<(&'static Band, u64)> {
+        let index = beside(self.table, freq, up)?;
+        let band = &self.table[index];
+        Some((band, self.last[index].unwrap_or(band.land())))
+    }
 }
 
 #[cfg(test)]
@@ -189,7 +245,32 @@ mod tests {
     const REGIONS: [Region; 3] = [Region::R1, Region::R2, Region::R3];
 
     fn land(table: &'static [Band], freq: u64, up: bool) -> Option<u64> {
-        beside(table, freq, up).map(Band::land)
+        Memory::new(table).step(freq, up).map(|(_, hz)| hz)
+    }
+
+    #[test]
+    fn comes_back_to_the_last_frequency_of_a_band() {
+        let mut memory = Memory::new(Region::R2.ham());
+        assert!(memory.observe(14_074_000));
+        assert!(!memory.observe(14_074_000));
+        // Up to 17 m, a band not visited yet: its landing frequency.
+        let (_, hz) = memory.step(14_074_000, true).unwrap();
+        assert_eq!(hz, 18_115_000);
+        memory.observe(hz);
+        memory.observe(18_100_000);
+        // Back down to 20 m, then up again.
+        assert_eq!(memory.step(18_100_000, false).unwrap().1, 14_074_000);
+        assert_eq!(memory.step(14_074_000, true).unwrap().1, 18_100_000);
+    }
+
+    #[test]
+    fn ignores_frequencies_outside_every_band() {
+        let mut memory = Memory::new(Region::R2.ham());
+        memory.observe(14_074_000);
+        // 13.57 MHz is in no amateur band: 20 m keeps its frequency.
+        assert!(!memory.observe(13_570_000));
+        assert_eq!(memory.step(13_570_000, true).unwrap().1, 14_074_000);
+        assert_eq!(memory.step(13_570_000, false).unwrap().1, 10_125_000);
     }
 
     #[test]

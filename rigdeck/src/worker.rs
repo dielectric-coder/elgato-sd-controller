@@ -7,7 +7,6 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::bands::{self, Band};
 use crate::rigctl::{self, RigCtl, RigError};
 
 /// How often frequency and signal strength are read.
@@ -44,8 +43,6 @@ pub struct RigState {
 #[derive(Debug, Clone)]
 pub enum Cmd {
     Vfo(String),
-    /// A VFO operation, such as `BAND_UP`.
-    Op(&'static str),
     Freq(u64),
     /// A passband of 0 asks for the rig's default width.
     Mode { mode: String, passband: i64 },
@@ -58,13 +55,10 @@ pub enum Cmd {
 
 /// Starts the worker. Commands sent while the rig is unreachable are dropped.
 /// The worker stops when the command sender is dropped.
-///
-/// `ham` is the table of amateur bands used when the rig refuses to change
-/// band by itself.
-pub fn spawn(addr: String, ham: &'static [Band]) -> (Sender<Cmd>, Receiver<RigState>) {
+pub fn spawn(addr: String) -> (Sender<Cmd>, Receiver<RigState>) {
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (state_tx, state_rx) = mpsc::channel();
-    thread::spawn(move || run(&addr, ham, &cmd_rx, &state_tx));
+    thread::spawn(move || run(&addr, &cmd_rx, &state_tx));
     (cmd_tx, state_rx)
 }
 
@@ -82,7 +76,7 @@ impl From<RigError> for Stop {
     }
 }
 
-fn run(addr: &str, ham: &'static [Band], cmds: &Receiver<Cmd>, states: &Sender<RigState>) {
+fn run(addr: &str, cmds: &Receiver<Cmd>, states: &Sender<RigState>) {
     let mut state = RigState::default();
     let mut warned = false;
     loop {
@@ -94,7 +88,7 @@ fn run(addr: &str, ham: &'static [Band], cmds: &Receiver<Cmd>, states: &Sender<R
             Ok(mut rig) => {
                 eprintln!("connected to rig at {addr}");
                 warned = false;
-                match session(&mut rig, ham, cmds, states, &mut state) {
+                match session(&mut rig, cmds, states, &mut state) {
                     Stop::Closed => return,
                     Stop::Lost(e) => eprintln!("lost rig at {addr}: {e}"),
                 }
@@ -117,13 +111,7 @@ fn run(addr: &str, ham: &'static [Band], cmds: &Receiver<Cmd>, states: &Sender<R
     }
 }
 
-fn session(
-    rig: &mut RigCtl,
-    ham: &'static [Band],
-    cmds: &Receiver<Cmd>,
-    states: &Sender<RigState>,
-    state: &mut RigState,
-) -> Stop {
+fn session(rig: &mut RigCtl, cmds: &Receiver<Cmd>, states: &Sender<RigState>, state: &mut RigState) -> Stop {
     let mut poller = Poller::default();
     let mut sent: Option<RigState> = None;
     let mut next_fast = Instant::now();
@@ -157,7 +145,7 @@ fn session(
         while let Ok(cmd) = cmds.try_recv() {
             pending.push(cmd);
         }
-        match pending.apply(rig, state, ham) {
+        match pending.apply(rig, state) {
             // A new VFO or mode changes other values: read them back right
             // away.
             Ok(true) => {
@@ -237,8 +225,6 @@ impl Poller {
 #[derive(Default)]
 struct Pending {
     vfo: Option<String>,
-    /// Unlike the rest, every operation counts: two presses move two bands.
-    ops: Vec<&'static str>,
     freq: Option<u64>,
     mode: Option<(String, i64)>,
     af: Option<f32>,
@@ -252,7 +238,6 @@ impl Pending {
     fn push(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Vfo(vfo) => self.vfo = Some(vfo),
-            Cmd::Op(op) => self.ops.push(op),
             Cmd::Freq(hz) => self.freq = Some(hz),
             Cmd::Mode { mode, passband } => self.mode = Some((mode, passband)),
             Cmd::Af(v) => self.af = Some(v),
@@ -264,8 +249,8 @@ impl Pending {
     }
 
     /// Sends the commands. Returns whether the whole state should be read
-    /// back at once, because the VFO, the band or the mode was changed.
-    fn apply(self, rig: &mut RigCtl, state: &mut RigState, ham: &'static [Band]) -> rigctl::Result<bool> {
+    /// back at once, because the VFO or the mode was changed.
+    fn apply(self, rig: &mut RigCtl, state: &mut RigState) -> rigctl::Result<bool> {
         let mut refresh = false;
         // The VFO goes first: the other commands are meant for the new one.
         if let Some(vfo) = self.vfo
@@ -273,32 +258,6 @@ impl Pending {
         {
             state.vfo = vfo;
             refresh = true;
-        }
-        for op in self.ops {
-            match rig.vfo_op(op) {
-                Ok(()) => refresh = true,
-                // Some rigs only step from one amateur band to the next
-                // (sdroxide rejects the operation anywhere else): go to the
-                // nearest amateur band instead, from where they can step.
-                Err(RigError::Rig(code)) => {
-                    let current = rig.get_freq().unwrap_or(state.freq);
-                    let target = match op {
-                        "BAND_UP" => bands::beside(ham, current, true),
-                        "BAND_DOWN" => bands::beside(ham, current, false),
-                        _ => None,
-                    }
-                    .map(Band::land);
-                    match target {
-                        Some(hz) if accepted("set the frequency", rig.set_freq(hz))? => {
-                            state.freq = hz;
-                            refresh = true;
-                        }
-                        Some(_) => {}
-                        None => eprintln!("rig refused: {op} (RPRT {code})"),
-                    }
-                }
-                Err(e) => return Err(e),
-            }
         }
         if let Some(hz) = self.freq
             && accepted("set the frequency", rig.set_freq(hz))?
@@ -347,7 +306,7 @@ fn accepted(action: &str, result: rigctl::Result<()>) -> rigctl::Result<bool> {
     match result {
         Ok(()) => Ok(true),
         Err(RigError::Rig(code)) => {
-            eprintln!("rig refused: {action} (RPRT {code})");
+            eprintln!("rig refused to {action} (RPRT {code})");
             Ok(false)
         }
         Err(e) => Err(e),

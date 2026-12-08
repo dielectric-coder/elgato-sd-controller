@@ -187,24 +187,27 @@ page 1; page 2 changes band:
 
 | Key | Function | Sent to the rig |
 |---|---|---|
-| 1 | Amateur band ▲ | `BAND_UP` |
-| 5 | Amateur band ▼ | `BAND_DOWN` |
+| 1 | Amateur band ▲ | a frequency |
+| 5 | Amateur band ▼ | a frequency |
 | 2 | Broadcast band ▲ | a frequency |
 | 6 | Broadcast band ▼ | a frequency |
 
-Each pair sits one key over the other.
+Each pair sits one key over the other. rigdeck works out the band changes
+itself and only sends the rig a frequency, so they work the same on any
+radio.
 
-- **Amateur bands (HAM):** sdroxide only changes band from inside an amateur
-  band and refuses elsewhere; rigdeck then tunes to the nearest amateur band
-  in that direction itself, from 160 m to 70 cm.
-- **Broadcast bands (BCB):** rigs have no command for these, so rigdeck tunes
-  to the next band of its own list: long wave (region 1 only), medium wave,
-  the short-wave bands from 120 m to 11 m, and FM. The mode is kept, except
-  that arriving on the FM band selects WFM and leaving it in WFM selects AM.
+- **Amateur bands (HAM):** 160 m to 70 cm. The mode is kept.
+- **Broadcast bands (BCB):** long wave (region 1 only), medium wave, the
+  short-wave bands from 120 m to 11 m, and FM. The mode is kept, except that
+  arriving on the FM band selects WFM and leaving it in WFM selects AM.
+- **Last frequency:** rigdeck remembers the last frequency used on each
+  band, however it was tuned, and comes back to it. A band not visited yet
+  starts in its middle. The memory is saved two seconds after the last
+  change, in `~/.local/state/rigdeck/bands` (or under `$XDG_STATE_HOME`),
+  and read back at startup. It is kept per region.
 
-The band limits are those of the ITU region given with `--region`, and
-rigdeck lands in the middle of each band. They are regional outlines:
-national rules differ in places.
+The band limits are those of the ITU region given with `--region`. They are
+regional outlines: national rules differ in places.
 
 Key 6 turns the automatic notch filter on or off, and key 7 steps through the
 AGC settings. Each shows its current value and is outlined in blue while the
