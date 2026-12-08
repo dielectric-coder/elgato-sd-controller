@@ -2,6 +2,7 @@
 //! server such as Hamlib's `rigctld` or the one built into sdroxide.
 
 mod bands;
+mod level;
 mod modes;
 mod rigctl;
 mod store;
@@ -18,6 +19,7 @@ use std::time::{Duration, Instant};
 use elgato_sd_controller::{Event, StreamDeckPlus};
 
 use bands::{Memory, Region};
+use level::Level;
 use modes::{GROUPS, ModeKeys, default_width, group_of};
 use ui::{KeyFace, KeyLine, Ui, View};
 use worker::{Cmd, RigState};
@@ -56,8 +58,8 @@ const KEY_AGC: u8 = 6;
 /// Hamlib gives each.
 const AGC: [(i32, &str); 4] = [(0, "OFF"), (2, "FAST"), (5, "MED"), (3, "SLOW")];
 
-/// Change of volume or RF gain per dial step.
-const LEVEL_STEP: f32 = 0.02;
+/// Change of volume, RF gain or squelch per dial step: one percent.
+const LEVEL_STEP: f32 = 0.01;
 const MAX_PASSBAND: i64 = 250_000;
 
 /// After a local change, how long the rig's own reports of that value are
@@ -174,6 +176,10 @@ struct App {
     store: Option<PathBuf>,
     /// When the band memory last changed, while that is not yet on disk.
     unsaved: Option<Instant>,
+    /// The three levels set from a dial.
+    af: Level,
+    rf: Level,
+    sql: Level,
     /// Whether the fourth dial sets the squelch rather than the RF gain.
     squelch_dial: bool,
     /// When the volume dial went down, until its push has been acted on.
@@ -204,6 +210,9 @@ impl App {
             region,
             store,
             unsaved: None,
+            af: Level::new(),
+            rf: Level::new(),
+            sql: Level::new(),
             squelch_dial: false,
             volume_press: None,
             quit: false,
@@ -229,12 +238,15 @@ impl App {
         }
         if !held(self.touched.af) {
             self.rig.af = reported.af;
+            self.af.settled(reported.af);
         }
         if !held(self.touched.rf) {
             self.rig.rf = reported.rf;
+            self.rf.settled(reported.rf);
         }
         if !held(self.touched.sql) {
             self.rig.sql = reported.sql;
+            self.sql.settled(reported.sql);
         }
         if !held(self.touched.mute) {
             self.rig.mute = reported.mute;
@@ -376,7 +388,7 @@ impl App {
             Event::DialDown(DIAL_TUNE) => self.step = (self.step + 1) % STEPS.len(),
 
             Event::DialRotate { dial: DIAL_VOLUME, delta } => {
-                self.rig.af = (self.rig.af + delta as f32 * LEVEL_STEP).clamp(0.0, 1.0);
+                self.rig.af = self.af.turn(self.reported.af, delta, LEVEL_STEP);
                 self.touched.af = Some(Instant::now());
                 self.send(Cmd::Af(self.rig.af));
             }
@@ -399,12 +411,12 @@ impl App {
 
             Event::DialDown(DIAL_RF_GAIN) => self.squelch_dial = !self.squelch_dial,
             Event::DialRotate { dial: DIAL_RF_GAIN, delta } if self.squelch_dial => {
-                self.rig.sql = (self.rig.sql + delta as f32 * LEVEL_STEP).clamp(0.0, 1.0);
+                self.rig.sql = self.sql.turn(self.reported.sql, delta, LEVEL_STEP);
                 self.touched.sql = Some(Instant::now());
                 self.send(Cmd::Sql(self.rig.sql));
             }
             Event::DialRotate { dial: DIAL_RF_GAIN, delta } => {
-                self.rig.rf = (self.rig.rf + delta as f32 * LEVEL_STEP).clamp(0.0, 1.0);
+                self.rig.rf = self.rf.turn(self.reported.rf, delta, LEVEL_STEP);
                 self.touched.rf = Some(Instant::now());
                 self.send(Cmd::Rf(self.rig.rf));
             }

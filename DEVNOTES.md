@@ -56,6 +56,7 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 | `bands.rs` | Band tables per ITU region, last frequency of each band |
 | `store.rs` | Band memory file: read at startup, written after changes |
 | `worker.rs` | Thread that owns the rig: commands, polling, reconnection |
+| `level.rs` | Fine steps of a level that the rig rounds to coarser ones |
 | `rigctl.rs` | Client for the rigctld protocol |
 | `ui.rs` | Drawing of the keys and of the touch strip |
 
@@ -153,6 +154,11 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 - **Fourth dial:** a push switches it between RF gain (`L RF`) and squelch
   (`L SQL`, 0 to 1, checked on sdroxide). The zone's bottom line shows the
   one in use. The choice is not kept across restarts.
+- **Level dials** (`level.rs`): volume, RF gain and squelch move by 1 % per
+  click. The clicks add up on rigdeck's side until the rig's value moves,
+  because a rig may round the level: sdroxide keeps the RF gain in steps
+  of 1/19, so about three clicks pass before it changes, and the display
+  shows the rig's rounded value in between.
 - **Filter dial:** steps of 50 Hz in CW, 100 Hz otherwise, and 1 kHz above
   20 kHz; its ceiling is 250 kHz so that WFM's 192 kHz is not clamped.
 
