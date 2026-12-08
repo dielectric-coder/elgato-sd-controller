@@ -137,7 +137,7 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 | 1 | Tune by the step | Next step, 10 Hz to 1 MHz | Mode, frequency, step |
 | 2 | Volume | Mute; held 2 s, quit | `VOLUME`, bar, percentage or `MUTE` |
 | 3 | Filter width | Mode's default width | `IF WIDTH`, gauge, width |
-| 4 | RF gain or squelch | Switch between the two | S reading, bar, RF gain or squelch |
+| 4 | RF gain or squelch | Switch between the two | S reading, LEDs, RF gain or squelch |
 
 - **Three rows, shared by the four zones:** a label row (30 px), a gauge row
   and a value row (26 px). The frequency sits on the gauge row, in amber.
@@ -154,6 +154,9 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 - **Fourth dial:** a push switches it between RF gain (`L RF`) and squelch
   (`L SQL`, 0 to 1, checked on sdroxide). The zone's bottom line shows the
   one in use. The choice is not kept across restarts.
+- **Signal meter:** a row of fifteen LEDs on the gauge row, nine green for
+  S1 to S9 and six red for S9+10 to S9+60, the unlit ones dimmed. It
+  replaced a plain bar.
 - **Level dials** (`level.rs`): volume, RF gain and squelch move by 1 % per
   click. The clicks add up on rigdeck's side until the rig's value moves,
   because a rig may round the level: sdroxide keeps the RF gain in steps
@@ -195,7 +198,8 @@ longer asked for.
   sdroxide, and a `systemctl --user restart` goes through the clean exit
   (`stopping` in the journal).
 - **Confirmed on the deck by the user (2026-12-08):** the squelch on the
-  fourth dial, the width reset on the filter dial, and the band keys.
+  fourth dial, the width reset on the filter dial, the band keys, and the
+  look of the LED signal meter.
 - **Not confirmed working**, as no result of trying them was recorded: the
   long press on the volume dial, the 1 % steps of the level dials (and
   the RF gain moving after about three clicks), the band memory across a

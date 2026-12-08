@@ -165,7 +165,7 @@ impl Ui {
             _ => {
                 let over = rig.strength > 0;
                 self.text(&mut img, &s_meter(rig.strength), 30.0, 190.0, 100.0, 22.0, if over { RED } else { WHITE });
-                bar(&mut img, 20, 44, 160, 10, strength_fraction(rig.strength), if over { RED } else { GREEN });
+                leds(&mut img, 19, 44, 10, lit_leds(rig.strength));
                 self.text(&mut img, &gain_line(view), 26.0, 190.0, 100.0, 78.0, WHITE);
             }
         }
@@ -374,9 +374,42 @@ pub fn s_meter(db: i32) -> String {
     }
 }
 
-/// Position on the meter bar: S0 at the left, S9+60 at the right.
-fn strength_fraction(db: i32) -> f32 {
-    (db + 54) as f32 / 114.0
+/// The signal meter is a row of LEDs: one per S unit up to S9, in green,
+/// then one per 10 dB above S9 up to S9+60, in red.
+const S_LEDS: usize = 9;
+const OVER_LEDS: usize = 6;
+const LED_WIDTH: u32 = 8;
+const LED_GAP: u32 = 3;
+const LED_GREEN_OFF: Colour = [18, 58, 30];
+const LED_RED_OFF: Colour = [72, 24, 20];
+
+/// How many LEDs are lit for a strength in dB relative to S9. The LEDs
+/// above S9 light at the same levels as the reading changes: S9+10 from
+/// 5 dB over.
+fn lit_leds(db: i32) -> usize {
+    if db < 0 {
+        ((db + 54) / 6).clamp(0, S_LEDS as i32 - 1) as usize
+    } else {
+        S_LEDS + ((db + 5) / 10).clamp(0, OVER_LEDS as i32) as usize
+    }
+}
+
+/// Draws the row of LEDs with its first `lit` ones on.
+fn leds(img: &mut RgbImage, x: u32, y: u32, height: u32, lit: usize) {
+    for led in 0..S_LEDS + OVER_LEDS {
+        let colour = match (led < S_LEDS, led < lit) {
+            (true, true) => GREEN,
+            (true, false) => LED_GREEN_OFF,
+            (false, true) => RED,
+            (false, false) => LED_RED_OFF,
+        };
+        let left = x + led as u32 * (LED_WIDTH + LED_GAP);
+        for dy in 0..height {
+            for dx in 0..LED_WIDTH {
+                img.put_pixel(left + dx, y + dy, Rgb(colour));
+            }
+        }
+    }
 }
 
 /// Narrowest and widest filters the width gauge can show, in Hz.
@@ -426,6 +459,23 @@ mod tests {
         assert_eq!(width_fraction(1_000_000), 1.0);
         assert!(width_fraction(500) < width_fraction(2700));
         assert!((width_fraction(2700) - 0.47).abs() < 0.01);
+    }
+
+    #[test]
+    fn lights_one_led_per_s_unit_then_one_per_ten_db() {
+        assert_eq!(lit_leds(-100), 0);
+        assert_eq!(lit_leds(-54), 0);
+        assert_eq!(lit_leds(-48), 1);
+        assert_eq!(lit_leds(-12), 7);
+        assert_eq!(lit_leds(-1), 8);
+        assert_eq!(lit_leds(0), 9);
+        assert_eq!(lit_leds(4), 9);
+        assert_eq!(lit_leds(5), 10);
+        assert_eq!(lit_leds(20), 11);
+        assert_eq!(lit_leds(60), 15);
+        assert_eq!(lit_leds(90), 15);
+        // The whole row fits in the zone.
+        assert!(19 + (S_LEDS + OVER_LEDS) as u32 * (LED_WIDTH + LED_GAP) <= ZONE_WIDTH);
     }
 
     #[test]

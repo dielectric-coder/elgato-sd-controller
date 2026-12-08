@@ -251,8 +251,8 @@ sdroxide answers `CW` for both CW sidebands; the key then keeps showing the
 sideband that was chosen.
 
 The touch strip shows, above each dial: the mode over the frequency and the
-tuning step, the volume, the IF filter width, and the S-meter with the RF
-gain or the squelch, whichever the fourth dial currently sets.
+tuning step, the volume, the IF filter width, and the S-meter (a row of LEDs)
+with the RF gain or the squelch, whichever the fourth dial currently sets.
 
 Volume, RF gain and squelch move by 1 % per click. A radio may keep a level
 in coarser steps: sdroxide holds the RF gain of an SDRplay receiver in
