@@ -71,7 +71,7 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 | 5 | VFO A / VFO B | `V VFOA` / `V VFOB`, read with `v` |
 | 6 | ANF | `U ANF 0` / `U ANF 1` |
 | 7 | AGC | `L AGC`: 0 off, 2 fast, 5 medium, 3 slow, in that order |
-| 8 | Page | Shows the next page of keys; sends nothing |
+| 8 | BANDS / MEM | Shows page 2; sends nothing |
 
 - **Mode groups** (`modes.rs`): a first press recalls the mode last used in
   the group, further presses step through it. The two modes are drawn one
@@ -94,7 +94,7 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 | 2 | BCB ▲ | Frequency from rigdeck's broadcast table and memory |
 | 6 | BCB ▼ | Frequency from rigdeck's broadcast table and memory |
 | 3, 4, 7 | empty | |
-| 8 | Page | Same key as on page 1 |
+| 8 | VFO / MODE | Shows page 1; sends nothing |
 
 - **Pages:** there are two. The page key is in the same place on every page
   and works without a rig. It names the page a press leads to: `BANDS` over
@@ -138,18 +138,22 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
 |---|---|---|---|
 | 1 | Tune by the step | Next step, 10 Hz to 1 MHz | Mode, frequency, step |
 | 2 | Volume | Mute; held 2 s, quit | `VOLUME`, LEDs, percentage or `MUTE` |
-| 3 | Filter width | Mode's default width | `IF WIDTH`, gauge, width |
+| 3 | Filter width | Mode's default width | `IF WIDTH`, gauge with carrier mark, width |
 | 4 | RF gain or squelch | Switch between the two | S reading, LEDs, RF gain or squelch |
 
 - **Three rows, shared by the four zones:** a label row (30 px), a gauge row
   and a value row (26 px). The frequency sits on the gauge row, in amber.
 - **Mode name:** the key's name where there is one (CWL rather than `CWR`),
   the rig's name otherwise, so a mode with no key is still shown.
+- **Gauge row, by zone:** the frequency; fifteen green LEDs for the volume;
+  a bar with a carrier mark for the IF width; fifteen LEDs, nine green and
+  six red, for the signal.
 - **IF width gauge:** a bar against a white mark for the carrier. For AM
   and FM modes the mark is in the middle and the width grows on both sides
   of it; for CW, SSB and everything else it is near the start and the
   width grows to its right (for LSB too, though that filter lies below the
-  carrier). The scale is logarithmic, 50 Hz to 250 kHz, the same for every
+  carrier). That mark sits 14 px in from the start of the 160 px gauge
+  (`CARRIER_INSET` in `ui.rs`), moved from 8 px at the user's request. The scale is logarithmic, 50 Hz to 250 kHz, the same for every
   mode: about a quarter for 500 Hz, half for 2.7 kHz, nearly full for WFM.
 - **Default width** (`modes::default_width`): the push of the filter dial
   sends rigdeck's own width for the mode (CW 500, SSB 2700, AM/SAM 6000, FM
@@ -211,7 +215,14 @@ longer asked for.
 - **Not confirmed working**, as no result of trying them was recorded: the
   long press on the volume dial, the 1 % steps of the level dials (and
   the RF gain moving after about three clicks), the band memory across a
-  restart, the jump to FM and its switch to WFM, and 2 m and 70 cm.
+  restart, the jump to FM and its switch to WFM, and 2 m and 70 cm. The
+  volume LEDs, the carrier mark and the page key names were installed and
+  looked at by the user, who asked for one adjustment (the mark) and then
+  had them committed, without saying more.
+- **Ideas not taken up yet:** mirroring the width to the left of the mark
+  for LSB and CWL; a scale per mode for the width gauge instead of one
+  logarithmic scale; remembering the mode per band; memories on page 2,
+  which the `MEM` label announces.
 - **LNA and IF gain in dB were asked for and dropped.** sdroxide's rigctld
   server has no such levels (`LNA`, `IF`, `PREAMP`, `ATT` answer
   `RPRT -11`). The only place found is sdroxide's own
