@@ -135,6 +135,7 @@ cargo run -p rigdeck
 | Option | Purpose |
 |---|---|
 | `--rig HOST:PORT` | Server to control. Default: `127.0.0.1:4532`. |
+| `--region 1\|2\|3` | ITU region whose band limits the band keys follow: 1 Europe, Africa, the Middle East and northern Asia; 2 the Americas; 3 the rest of Asia and Oceania. Default: 2. |
 | `--brightness PERCENT` | Brightness of the keys and touch strip, 0 to 100. Default: left as it is. |
 | `--font FILE` | TrueType or OpenType font for the display. Default: the system's bold sans-serif font, found with `fc-match`. |
 
@@ -182,17 +183,28 @@ which one is in use. It is dimmed when the rig does not report its VFO.
 
 Key 8 shows the next page of keys and stays in place on every page. The
 dials and the touch strip are the same on every page. The table above is
-page 1; page 2 has two keys so far:
+page 1; page 2 changes band:
 
 | Key | Function | Sent to the rig |
 |---|---|---|
-| 1 | Band ▲ | `BAND_UP` |
-| 5 | Band ▼ | `BAND_DOWN` |
+| 1 | Amateur band ▲ | `BAND_UP` |
+| 5 | Amateur band ▼ | `BAND_DOWN` |
+| 2 | Broadcast band ▲ | a frequency |
+| 6 | Broadcast band ▼ | a frequency |
 
-They sit one over the other at the left of the deck. sdroxide only changes
-band from inside an amateur band and refuses elsewhere, on a broadcast band
-for instance; rigdeck then tunes to the nearest amateur band in that
-direction itself.
+Each pair sits one key over the other.
+
+- **Amateur bands (HAM):** sdroxide only changes band from inside an amateur
+  band and refuses elsewhere; rigdeck then tunes to the nearest amateur band
+  in that direction itself, from 160 m to 70 cm.
+- **Broadcast bands (BCB):** rigs have no command for these, so rigdeck tunes
+  to the next band of its own list: long wave (region 1 only), medium wave,
+  the short-wave bands from 120 m to 11 m, and FM. The mode is kept, except
+  that arriving on the FM band selects WFM and leaving it in WFM selects AM.
+
+The band limits are those of the ITU region given with `--region`, and
+rigdeck lands in the middle of each band. They are regional outlines:
+national rules differ in places.
 
 Key 6 turns the automatic notch filter on or off, and key 7 steps through the
 AGC settings. Each shows its current value and is outlined in blue while the
@@ -201,9 +213,9 @@ setting is on.
 sdroxide answers `CW` for both CW sidebands; the key then keeps showing the
 sideband that was chosen.
 
-The touch strip shows, above each dial: the frequency and tuning step, the
-volume, the IF filter width, and the S-meter with the RF gain. The mode is
-shown on the keys only.
+The touch strip shows, above each dial: the mode over the frequency and the
+tuning step, the volume, the IF filter width, and the S-meter with the RF
+gain.
 
 ## Protocol notes
 

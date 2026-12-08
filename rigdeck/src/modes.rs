@@ -65,7 +65,6 @@ impl ModeKeys {
     }
 
     /// The variant a key currently stands for.
-    #[cfg(test)]
     pub fn shown(&self, group: usize) -> &'static Variant {
         &GROUPS[group].variants[self.chosen[group]]
     }

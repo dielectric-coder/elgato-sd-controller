@@ -59,6 +59,8 @@ pub struct View<'a> {
     pub addr: &'a str,
     /// Tuning step in Hz.
     pub step: u64,
+    /// Name of the current mode, as shown over the frequency.
+    pub mode_label: &'a str,
     pub keys: [KeyFace; KEY_COUNT],
 }
 
@@ -136,7 +138,10 @@ impl Ui {
         }
         match zone {
             0 => {
-                self.text(&mut img, &format_freq(rig.freq), 40.0, 190.0, 100.0, 38.0, AMBER);
+                // Same three rows as the other zones, with the frequency on
+                // the row of their gauges.
+                self.text(&mut img, view.mode_label, 30.0, 190.0, 100.0, 22.0, WHITE);
+                self.text(&mut img, &format_freq(rig.freq), 34.0, 190.0, 100.0, 49.0, AMBER);
                 self.text(&mut img, &format!("step {}", format_hz(view.step)), 26.0, 190.0, 100.0, 78.0, WHITE);
             }
             1 => {
@@ -236,7 +241,7 @@ fn zone_content(zone: usize, view: &View) -> String {
         return format!("offline {}", view.addr);
     }
     match zone {
-        0 => format!("{} {}", rig.freq, view.step),
+        0 => format!("{} {} {}", view.mode_label, rig.freq, view.step),
         1 => format!("{} {}", percent(rig.af), rig.mute),
         2 => rig.passband.to_string(),
         _ => format!("{} {}", rig.strength, percent(rig.rf)),

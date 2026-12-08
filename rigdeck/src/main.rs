@@ -1,6 +1,7 @@
 //! Controls a radio from a Stream Deck Plus, through a rigctld-compatible
 //! server such as Hamlib's `rigctld` or the one built into sdroxide.
 
+mod bands;
 mod modes;
 mod rigctl;
 mod ui;
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use elgato_sd_controller::{Event, StreamDeckPlus};
 
+use bands::Region;
 use modes::{GROUPS, ModeKeys, group_of};
 use ui::{KeyFace, KeyLine, Ui, View};
 use worker::{Cmd, RigState};
@@ -36,9 +38,12 @@ const VFOS: [(&str, &str); 2] = [("VFO A", "VFOA"), ("VFO B", "VFOB")];
 /// Key that shows the next page of keys. It is the same on every page.
 const KEY_PAGE: u8 = 7;
 const PAGE_COUNT: usize = 2;
-/// Keys of the second page: one over the other at the left of the deck.
-const KEY_BAND_UP: u8 = 0;
-const KEY_BAND_DOWN: u8 = 4;
+/// Keys of the second page. Each pair is one key over the other: amateur
+/// bands at the left, broadcast bands next to them.
+const KEY_HAM_UP: u8 = 0;
+const KEY_HAM_DOWN: u8 = 4;
+const KEY_BCB_UP: u8 = 1;
+const KEY_BCB_DOWN: u8 = 5;
 
 /// Key that turns the automatic notch filter on or off.
 const KEY_ANF: u8 = 5;
@@ -57,9 +62,13 @@ const MAX_PASSBAND: i64 = 250_000;
 const HOLD: Duration = Duration::from_millis(400);
 
 const USAGE: &str = "\
-Usage: rigdeck [--rig HOST:PORT] [--brightness PERCENT] [--font FILE]
+Usage: rigdeck [--rig HOST:PORT] [--region 1|2|3] [--brightness PERCENT]
+               [--font FILE]
 
   --rig HOST:PORT  rigctld-compatible server to control (default 127.0.0.1:4532)
+  --region 1|2|3   ITU region whose band limits the band keys follow:
+                   1 Europe, Africa, Middle East, northern Asia;
+                   2 the Americas; 3 the rest of Asia, Oceania (default 2)
   --brightness PERCENT
                    brightness of the keys and touch strip, 0 to 100
                    (default: left as it is)
@@ -68,18 +77,23 @@ Usage: rigdeck [--rig HOST:PORT] [--brightness PERCENT] [--font FILE]
 
 struct Args {
     rig: String,
+    region: Region,
     /// Brightness in percent; `None` leaves the device as it is.
     brightness: Option<u8>,
     font: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Option<Args>, String> {
-    let mut args = Args { rig: DEFAULT_RIG.to_string(), brightness: None, font: None };
+    let mut args = Args { rig: DEFAULT_RIG.to_string(), region: Region::R2, brightness: None, font: None };
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or(format!("{word} needs a value"));
         match word.as_str() {
             "--rig" => args.rig = value()?,
+            "--region" => {
+                let text = value()?;
+                args.region = Region::parse(&text).ok_or(format!("--region takes 1, 2 or 3, not {text}"))?;
+            }
             "--brightness" => {
                 let text = value()?;
                 match text.parse::<u8>() {
@@ -122,11 +136,12 @@ struct App {
     mode_keys: ModeKeys,
     /// Page of keys on display, from 0.
     page: usize,
+    region: Region,
     cmds: Sender<Cmd>,
 }
 
 impl App {
-    fn new(cmds: Sender<Cmd>) -> Self {
+    fn new(cmds: Sender<Cmd>, region: Region) -> Self {
         Self {
             rig: RigState::default(),
             reported: RigState::default(),
@@ -134,6 +149,7 @@ impl App {
             step: DEFAULT_STEP,
             mode_keys: ModeKeys::new(),
             page: 0,
+            region,
             cmds,
         }
     }
@@ -192,6 +208,21 @@ impl App {
         self.send(Cmd::Mode { mode, passband });
     }
 
+    /// Tunes to the next broadcast band up or down. Rigs have no command
+    /// for this, so the frequency comes from rigdeck's own table.
+    fn broadcast_band(&mut self, up: bool) {
+        let Some(band) = bands::beside(self.region.broadcast(), self.rig.freq, up) else { return };
+        self.set_freq(band.land());
+        // FM broadcast needs wide FM, which is of no use anywhere else. Any
+        // other mode is kept: AM or SAM is the listener's choice.
+        let fm = band.is_fm_broadcast();
+        if fm && self.rig.mode != "WFM" {
+            self.set_mode("WFM".to_string(), 0);
+        } else if !fm && self.rig.mode == "WFM" {
+            self.set_mode("AM".to_string(), 0);
+        }
+    }
+
     fn handle(&mut self, event: Event) {
         // The page key works with or without a rig.
         if event == Event::KeyDown(KEY_PAGE) {
@@ -205,8 +236,10 @@ impl App {
         // first page are handled with the dials below.
         if self.page == 1 {
             match event {
-                Event::KeyDown(KEY_BAND_UP) => self.send(Cmd::Op("BAND_UP")),
-                Event::KeyDown(KEY_BAND_DOWN) => self.send(Cmd::Op("BAND_DOWN")),
+                Event::KeyDown(KEY_HAM_UP) => self.send(Cmd::Op("BAND_UP")),
+                Event::KeyDown(KEY_HAM_DOWN) => self.send(Cmd::Op("BAND_DOWN")),
+                Event::KeyDown(KEY_BCB_UP) => self.broadcast_band(true),
+                Event::KeyDown(KEY_BCB_DOWN) => self.broadcast_band(false),
                 _ => {}
             }
             if matches!(event, Event::KeyDown(_) | Event::KeyUp(_)) {
@@ -319,12 +352,19 @@ impl App {
             };
             keys[KEY_AGC as usize] = setting_key("AGC", &value, agc.is_some(), agc.is_some_and(|v| v != 0));
         } else {
-            keys[KEY_BAND_UP as usize] = setting_key("BAND", "\u{25b2}", connected, false);
-            keys[KEY_BAND_DOWN as usize] = setting_key("BAND", "\u{25bc}", connected, false);
+            keys[KEY_HAM_UP as usize] = setting_key("HAM", "\u{25b2}", connected, false);
+            keys[KEY_HAM_DOWN as usize] = setting_key("HAM", "\u{25bc}", connected, false);
+            keys[KEY_BCB_UP as usize] = setting_key("BCB", "\u{25b2}", connected, false);
+            keys[KEY_BCB_DOWN as usize] = setting_key("BCB", "\u{25bc}", connected, false);
         }
         let page = format!("{}/{PAGE_COUNT}", self.page + 1);
         keys[KEY_PAGE as usize] = setting_key("PAGE", &page, true, false);
-        View { rig: &self.rig, addr, step: STEPS[self.step], keys }
+        // The key's name for the mode when it has one: CWL rather than CWR.
+        let mode_label = match current {
+            Some(group) => self.mode_keys.shown(group).label,
+            None => self.rig.mode.as_str(),
+        };
+        View { rig: &self.rig, addr, step: STEPS[self.step], mode_label, keys }
     }
 }
 
@@ -349,8 +389,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         deck.set_brightness(percent)?;
     }
     let mut ui = Ui::new(args.font.as_deref())?;
-    let (cmds, states) = worker::spawn(args.rig.clone());
-    let mut app = App::new(cmds);
+    let (cmds, states) = worker::spawn(args.rig.clone(), args.region.ham());
+    let mut app = App::new(cmds, args.region);
     eprintln!("Stream Deck Plus at {}, rig at {}", deck.path().display(), args.rig);
 
     loop {

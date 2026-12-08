@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::bands::{self, Band};
 use crate::rigctl::{self, RigCtl, RigError};
 
 /// How often frequency and signal strength are read.
@@ -57,10 +58,13 @@ pub enum Cmd {
 
 /// Starts the worker. Commands sent while the rig is unreachable are dropped.
 /// The worker stops when the command sender is dropped.
-pub fn spawn(addr: String) -> (Sender<Cmd>, Receiver<RigState>) {
+///
+/// `ham` is the table of amateur bands used when the rig refuses to change
+/// band by itself.
+pub fn spawn(addr: String, ham: &'static [Band]) -> (Sender<Cmd>, Receiver<RigState>) {
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (state_tx, state_rx) = mpsc::channel();
-    thread::spawn(move || run(&addr, &cmd_rx, &state_tx));
+    thread::spawn(move || run(&addr, ham, &cmd_rx, &state_tx));
     (cmd_tx, state_rx)
 }
 
@@ -78,7 +82,7 @@ impl From<RigError> for Stop {
     }
 }
 
-fn run(addr: &str, cmds: &Receiver<Cmd>, states: &Sender<RigState>) {
+fn run(addr: &str, ham: &'static [Band], cmds: &Receiver<Cmd>, states: &Sender<RigState>) {
     let mut state = RigState::default();
     let mut warned = false;
     loop {
@@ -90,7 +94,7 @@ fn run(addr: &str, cmds: &Receiver<Cmd>, states: &Sender<RigState>) {
             Ok(mut rig) => {
                 eprintln!("connected to rig at {addr}");
                 warned = false;
-                match session(&mut rig, cmds, states, &mut state) {
+                match session(&mut rig, ham, cmds, states, &mut state) {
                     Stop::Closed => return,
                     Stop::Lost(e) => eprintln!("lost rig at {addr}: {e}"),
                 }
@@ -113,7 +117,13 @@ fn run(addr: &str, cmds: &Receiver<Cmd>, states: &Sender<RigState>) {
     }
 }
 
-fn session(rig: &mut RigCtl, cmds: &Receiver<Cmd>, states: &Sender<RigState>, state: &mut RigState) -> Stop {
+fn session(
+    rig: &mut RigCtl,
+    ham: &'static [Band],
+    cmds: &Receiver<Cmd>,
+    states: &Sender<RigState>,
+    state: &mut RigState,
+) -> Stop {
     let mut poller = Poller::default();
     let mut sent: Option<RigState> = None;
     let mut next_fast = Instant::now();
@@ -147,7 +157,7 @@ fn session(rig: &mut RigCtl, cmds: &Receiver<Cmd>, states: &Sender<RigState>, st
         while let Ok(cmd) = cmds.try_recv() {
             pending.push(cmd);
         }
-        match pending.apply(rig, state) {
+        match pending.apply(rig, state, ham) {
             // A new VFO or mode changes other values: read them back right
             // away.
             Ok(true) => {
@@ -255,7 +265,7 @@ impl Pending {
 
     /// Sends the commands. Returns whether the whole state should be read
     /// back at once, because the VFO, the band or the mode was changed.
-    fn apply(self, rig: &mut RigCtl, state: &mut RigState) -> rigctl::Result<bool> {
+    fn apply(self, rig: &mut RigCtl, state: &mut RigState, ham: &'static [Band]) -> rigctl::Result<bool> {
         let mut refresh = false;
         // The VFO goes first: the other commands are meant for the new one.
         if let Some(vfo) = self.vfo
@@ -273,10 +283,11 @@ impl Pending {
                 Err(RigError::Rig(code)) => {
                     let current = rig.get_freq().unwrap_or(state.freq);
                     let target = match op {
-                        "BAND_UP" => band_beside(current, true),
-                        "BAND_DOWN" => band_beside(current, false),
+                        "BAND_UP" => bands::beside(ham, current, true),
+                        "BAND_DOWN" => bands::beside(ham, current, false),
                         _ => None,
-                    };
+                    }
+                    .map(Band::land);
                     match target {
                         Some(hz) if accepted("set the frequency", rig.set_freq(hz))? => {
                             state.freq = hz;
@@ -330,30 +341,6 @@ impl Pending {
     }
 }
 
-/// Amateur bands as (lower edge, upper edge, frequency to land on), in Hz.
-const BANDS: [(u64, u64, u64); 10] = [
-    (1_800_000, 2_000_000, 1_900_000),
-    (3_500_000, 4_000_000, 3_750_000),
-    (7_000_000, 7_300_000, 7_150_000),
-    (10_100_000, 10_150_000, 10_125_000),
-    (14_000_000, 14_350_000, 14_200_000),
-    (18_068_000, 18_168_000, 18_120_000),
-    (21_000_000, 21_450_000, 21_250_000),
-    (24_890_000, 24_990_000, 24_940_000),
-    (28_000_000, 29_700_000, 28_500_000),
-    (50_000_000, 54_000_000, 50_150_000),
-];
-
-/// Where to land in the first amateur band entirely above `freq`, or
-/// entirely below it.
-fn band_beside(freq: u64, up: bool) -> Option<u64> {
-    if up {
-        BANDS.iter().find(|band| band.0 > freq).map(|band| band.2)
-    } else {
-        BANDS.iter().rev().find(|band| band.1 < freq).map(|band| band.2)
-    }
-}
-
 /// Turns a refusal by the rig into `Ok(false)`; connection problems stay
 /// errors.
 fn accepted(action: &str, result: rigctl::Result<()>) -> rigctl::Result<bool> {
@@ -364,24 +351,5 @@ fn accepted(action: &str, result: rigctl::Result<()>) -> rigctl::Result<bool> {
             Ok(false)
         }
         Err(e) => Err(e),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_the_amateur_band_beside_a_frequency() {
-        // From the 22 m broadcast band.
-        assert_eq!(band_beside(13_570_000, true), Some(14_200_000));
-        assert_eq!(band_beside(13_570_000, false), Some(10_125_000));
-        // From inside a band, the next one.
-        assert_eq!(band_beside(14_257_000, true), Some(18_120_000));
-        assert_eq!(band_beside(14_257_000, false), Some(10_125_000));
-        // Nothing beyond the ends.
-        assert_eq!(band_beside(1_000_000, false), None);
-        assert_eq!(band_beside(100_000_000, true), None);
-        assert_eq!(band_beside(100_000_000, false), Some(50_150_000));
     }
 }
