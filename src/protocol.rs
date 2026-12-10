@@ -205,6 +205,25 @@ pub fn lcd_image_packets(x: u16, y: u16, width: u16, height: u16, jpeg: &[u8]) -
         .collect()
 }
 
+/// Builds the output report that ends any image transfer the device is in
+/// the middle of: an image packet with no command and no data. Sent before
+/// anything else, it drops pages left over from a writer that stopped
+/// mid-image, so the next image starts clean.
+pub fn image_stream_reset() -> [u8; PACKET_SIZE] {
+    let mut packet = [0u8; PACKET_SIZE];
+    packet[0] = 0x02;
+    packet
+}
+
+/// Builds the feature report that resets the device: it blanks the keys
+/// and the touch strip.
+pub fn reset_report() -> [u8; FEATURE_SIZE] {
+    let mut report = [0u8; FEATURE_SIZE];
+    report[0] = 0x03;
+    report[1] = 0x02;
+    report
+}
+
 /// Builds the feature report that sets the brightness. Values above 100 are
 /// clamped.
 pub fn brightness_report(percent: u8) -> [u8; FEATURE_SIZE] {
@@ -332,6 +351,16 @@ mod tests {
     fn exact_multiple_has_no_empty_packet() {
         assert_eq!(key_image_packets(0, &vec![0u8; 2032]).len(), 2);
         assert!(key_image_packets(0, &[]).is_empty());
+    }
+
+    #[test]
+    fn reset_reports() {
+        let stream = image_stream_reset();
+        assert_eq!(stream[0], 0x02);
+        assert!(stream[1..].iter().all(|&b| b == 0));
+        let reset = reset_report();
+        assert_eq!(&reset[..2], &[0x03, 0x02]);
+        assert!(reset[2..].iter().all(|&b| b == 0));
     }
 
     #[test]

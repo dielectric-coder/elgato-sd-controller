@@ -85,9 +85,23 @@ impl StreamDeckPlus {
         })
     }
 
+    /// Ends any image transfer left half-done (by a program killed while
+    /// drawing, for instance), then resets the device, which blanks the keys
+    /// and the touch strip. It does not clear every fault: a display that
+    /// ghosts the bottom row of keys into the touch strip needs a power
+    /// cycle. Call it after opening, before setting the brightness and
+    /// drawing; the reset may restore the default brightness.
+    pub fn reset(&mut self) -> Result<()> {
+        self.send(&[protocol::image_stream_reset()])?;
+        self.send_feature(protocol::reset_report())
+    }
+
     /// Sets the brightness, in percent. Values above 100 are clamped.
     pub fn set_brightness(&mut self, percent: u8) -> Result<()> {
-        let mut report = protocol::brightness_report(percent);
+        self.send_feature(protocol::brightness_report(percent))
+    }
+
+    fn send_feature(&mut self, mut report: [u8; protocol::FEATURE_SIZE]) -> Result<()> {
         // HIDIOCSFEATURE(len): _IOC(_IOC_READ | _IOC_WRITE, 'H', 0x06, len)
         let request = 0xC000_4806u32 | ((report.len() as u32) << 16);
         // SAFETY: the fd is open and `report` is a valid buffer of the length

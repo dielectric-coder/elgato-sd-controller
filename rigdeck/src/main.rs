@@ -526,6 +526,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     };
     let mut deck = StreamDeckPlus::open()?;
+    // Start from a clean device, in case an earlier run stopped half-way
+    // through sending an image.
+    deck.reset()?;
     if let Some(percent) = args.brightness {
         deck.set_brightness(percent)?;
     }

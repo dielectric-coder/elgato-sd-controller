@@ -281,6 +281,11 @@ or tested on its own.
   for a key (8-byte header), `0x02 0x0c` for the touch strip (16-byte header).
   No rotation or mirroring is needed.
 - Brightness is a 32-byte feature report, `0x03 0x08 <percent>`.
+- `reset()` writes an image report that is just `0x02` and zeros, which ends
+  any image transfer left half-done, then sends the feature report
+  `0x03 0x02`, which blanks the keys and the touch strip. rigdeck calls it on
+  startup. It does not clear a display that ghosts the bottom row of keys
+  into the touch strip; only unplugging the deck has.
 
 ## Status
 
