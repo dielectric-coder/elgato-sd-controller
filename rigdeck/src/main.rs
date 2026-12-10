@@ -100,7 +100,7 @@ fn catch_stop_signals() {
 
 const USAGE: &str = "\
 Usage: rigdeck [--rig HOST:PORT] [--region 1|2|3] [--brightness PERCENT]
-               [--font FILE]
+               [--font FILE] [--settle SECONDS]
 
   --rig HOST:PORT  rigctld-compatible server to control (default 127.0.0.1:4532)
   --region 1|2|3   ITU region whose band limits the band keys follow:
