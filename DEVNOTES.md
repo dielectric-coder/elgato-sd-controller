@@ -11,6 +11,7 @@ control commands on 2026-12-07, and where rigdeck stood on 2026-12-08.
 - [Modes](#modes)
 - [Design implications](#design-implications)
 - [sdroxide in detail](#sdroxide-in-detail)
+- [Adding modes to sdroxide's rigctld server](#adding-modes-to-sdroxides-rigctld-server)
 - [Yaesu FTX-1 in detail](#yaesu-ftx-1-in-detail)
 - [ELAD FDM-DUO in detail](#elad-fdm-duo-in-detail)
 - [Sources and confidence](#sources-and-confidence)
@@ -236,10 +237,10 @@ longer asked for.
 - **Modes sdroxide accepts that have no key:** `DSB` is a real mode of its
   own. `RTTY`, `RTTYR`, `PSK`, `PSKR` and `SPEC` are accepted, but what they
   select was not read back; they may be aliases, as `CWR` is.
-- **Reaching DRM, HD Radio, RADE and packet** needs something other than
-  rigctld or TCI. sdroxide's bindable actions (keyboard, mouse, MIDI) are the
-  only other route seen, and only "previous / next everyday mode" was found
-  documented there.
+- **Reaching DRM, HD Radio, RADE and packet** needs a change to sdroxide's
+  rigctld server; Hamlib does not have to change. It was studied on
+  2026-12-08 and put off by the user ("not now"). See
+  [Adding modes to sdroxide's rigctld server](#adding-modes-to-sdroxides-rigctld-server).
 - **Other radios:** see [Design implications](#design-implications). The VFO,
   ANF and AGC keys all use commands the FTX-1 has; Hamlib's backend for the
   FDM-DUO sends AGC and notch commands the radio ignores.
@@ -424,6 +425,85 @@ Notes from sdroxide's manual:
 - `U NR 1` restores the NR engine and strength last used; the `NR` level sets
   only the strength (a third, two thirds, 1).
 - "Allow clients to transmit" must be on for PTT and the voice keyer.
+
+## Adding modes to sdroxide's rigctld server
+
+Studied on 2026-12-08 by reading sdroxide's source; nothing was changed.
+The user decided not to do it for now.
+
+**Why Hamlib is not involved.** rigdeck does not use the Hamlib library. It
+sends text to sdroxide's own rigctld server, which is sdroxide's code. Mode
+names are strings on the wire and rigdeck checks them against no list. So
+only sdroxide, and then rigdeck, have to change.
+
+**Where the source is.** `~/Workspace/GitSpace/sdroxide` (capital S in
+`GitSpace`). Upstream is `dividebysandwich/sdroxide`; the user's fork is the
+remote `fork`, `dielectric-coder/sdroxide`. On that day the checkout was on
+the branch `smeter-led-bargraph` with two uncommitted files in
+`crates/sdroxide-ui`. The installed sdroxide 1.8.0 would have to be rebuilt
+to carry any change.
+
+**The code, all in the crate `sdroxide-rigctld`:**
+
+- `from_hamlib_mode` (`src/state.rs`) turns a name from the wire into
+  sdroxide's `Mode`. It knows only Hamlib names, plus a few aliases
+  (`DIGU`, `DATA-U`…). That is why `DRM`, `HD`, `RADE` and `PKT` were
+  refused.
+- `to_hamlib_mode` (same file) gives the name answered to `m`. It only ever
+  answers names Hamlib can parse back, on purpose: `Drm` as `AM`, `HdRadio`
+  as `WFM`, `Packet` and `Aprs` as `PKTFM`, `Rade`, `PacketHf` and every
+  digital-engine mode as `PKTUSB`. A test,
+  `every_mode_reports_a_name_hamlib_can_parse_back`, guards this.
+- `set_mode` (`src/proto.rs`) treats a request for the mode it already
+  *reports* as a success that changes nothing. WSJT-X reads the mode and
+  re-sends it every few seconds; without the rule a running FT8 session
+  would be switched to plain DIGU. Only a new width is applied, and never
+  for a `PKT` name.
+- `MODE_MASK` and `dump_state` (`src/proto.rs`) advertise the modes as
+  Hamlib bits. There are no bits for the new modes; rigdeck does not read
+  them, so nothing to do there.
+- `Session` (`src/proto.rs`) is the per-connection state. It already holds
+  one switch, `vfo_opt`, set by `\set_vfo_opt`.
+
+The internal modes wanted all exist: `Drm`, `HdRadio`, `Rade`, `Packet`,
+`PacketHf`, and `Digu` / `Digl` for DATAU / DATAL.
+
+**What would have to change in sdroxide:**
+
+1. Accept the names: add `DRM`, `HD`, `RADE`, `PKT`, `PKTHF` to
+   `from_hamlib_mode`. About five lines and tests.
+2. Report the real mode, but only to a client that asks. Step 1 alone
+   leaves two faults for rigdeck: in DRM, `m` still answers `AM`, so the AM
+   key would be outlined; and because of the "changes nothing" rule,
+   `M AM` sent while in DRM is ignored, so DRM could not be left directly.
+   The way out is a second switch in `Session`, set by a command Hamlib
+   does not have, after which that connection gets and compares true mode
+   names. WSJT-X and other Hamlib clients never send it and see no
+   difference. Estimated at 50 to 100 lines with tests; an estimate only.
+
+**What would have to change in rigdeck:** send the switch at connection and
+carry on if it is refused (an older sdroxide, Hamlib's own `rigctld`), put
+the modes on keys in `modes.rs`, and give them default widths.
+
+**Hamlib, if ever wanted** so that `rigctl`, WSJT-X or fldigi can select
+these modes: Hamlib 4.7.2 uses mode bits 0 to 46 and leaves 47 to 62 free.
+It has no DRM, HD Radio, FreeDV / RADE or plain packet mode, and silently
+ignores a name it does not know (`M DRM` through `rigctl -m 1` changed
+nothing). The work is a constant per mode in `rig.h` and its name in the
+mode table; the cost is getting it accepted upstream and released.
+
+**TCI was considered and set aside:** its modulation names are free-form,
+so sdroxide could list more of them, but rigdeck would need a TCI client.
+
+**Not checked:** whether selecting these modes through `Command::SetMode`
+from the rigctld server starts their decoders as the user interface does.
+
+Two things seen in passing that explain earlier observations:
+
+- In `set_mode`, a width of 0 means "leave the filter alone". That is why
+  `M SAM 0` did not reset the width, and it is intended.
+- Band up and down (`step_band`) only step through the amateur bands of the
+  region's band plan, which is why they were refused from a broadcast band.
 
 ## Yaesu FTX-1 in detail
 
