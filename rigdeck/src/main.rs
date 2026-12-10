@@ -5,6 +5,7 @@ mod bands;
 mod level;
 mod modes;
 mod rigctl;
+mod startup;
 mod store;
 mod ui;
 mod worker;
@@ -17,6 +18,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use elgato_sd_controller::{Event, StreamDeckPlus};
+use elgato_sd_controller::Error as DeckError;
 
 use bands::{Memory, Region};
 use level::Level;
@@ -25,6 +27,8 @@ use ui::{KeyFace, KeyLine, Ui, View};
 use worker::{Cmd, RigState};
 
 const DEFAULT_RIG: &str = "127.0.0.1:4532";
+/// How long a deck that was just plugged in is left alone to start up.
+const DEFAULT_SETTLE: Duration = Duration::from_secs(6);
 
 /// Tuning steps in Hz, cycled by pushing the tuning dial.
 const STEPS: [u64; 6] = [10, 100, 1_000, 10_000, 100_000, 1_000_000];
@@ -106,7 +110,9 @@ Usage: rigdeck [--rig HOST:PORT] [--region 1|2|3] [--brightness PERCENT]
                    brightness of the keys and touch strip, 0 to 100
                    (default: left as it is)
   --font FILE      TrueType or OpenType font for the display
-                   (default: the system's bold sans-serif font)";
+                   (default: the system's bold sans-serif font)
+  --settle SECONDS how long to leave a deck that was just plugged in to
+                   start up before drawing on it, 0 to not wait (default 6)";
 
 struct Args {
     rig: String,
@@ -114,10 +120,12 @@ struct Args {
     /// Brightness in percent; `None` leaves the device as it is.
     brightness: Option<u8>,
     font: Option<PathBuf>,
+    /// How long a newly plugged-in deck is left to start up.
+    settle: Duration,
 }
 
 fn parse_args() -> Result<Option<Args>, String> {
-    let mut args = Args { rig: DEFAULT_RIG.to_string(), region: Region::R2, brightness: None, font: None };
+    let mut args = Args { rig: DEFAULT_RIG.to_string(), region: Region::R2, brightness: None, font: None, settle: DEFAULT_SETTLE };
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or(format!("{word} needs a value"));
@@ -135,6 +143,13 @@ fn parse_args() -> Result<Option<Args>, String> {
                 }
             }
             "--font" => args.font = Some(PathBuf::from(value()?)),
+            "--settle" => {
+                let text = value()?;
+                match text.parse::<f32>() {
+                    Ok(s) if (0.0..=60.0).contains(&s) => args.settle = Duration::from_secs_f32(s),
+                    _ => return Err(format!("--settle takes a number of seconds from 0 to 60, not {text}")),
+                }
+            }
             "-h" | "--help" => return Ok(None),
             _ => return Err(format!("unknown argument {word}\n{USAGE}")),
         }
@@ -525,7 +540,20 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("{USAGE}");
         return Ok(());
     };
-    let mut deck = StreamDeckPlus::open()?;
+    catch_stop_signals();
+    let path = StreamDeckPlus::find()?.into_iter().next().ok_or(DeckError::NotFound)?;
+    let wait = startup::remaining(startup::device_age(&path), args.settle);
+    if !wait.is_zero() {
+        eprintln!("Stream Deck Plus just plugged in: waiting {:.1}s for it to start up", wait.as_secs_f32());
+        let until = Instant::now() + wait;
+        while Instant::now() < until {
+            if STOP.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let mut deck = StreamDeckPlus::open_path(path)?;
     // Start from a clean device, in case an earlier run stopped half-way
     // through sending an image.
     deck.reset()?;
@@ -540,7 +568,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let mut app = App::new(cmds, args.region, store);
     eprintln!("Stream Deck Plus at {}, rig at {}", deck.path().display(), args.rig);
-    catch_stop_signals();
 
     while !app.quit && !STOP.load(Ordering::Relaxed) {
         // Wait briefly for input, then take everything already queued, so a

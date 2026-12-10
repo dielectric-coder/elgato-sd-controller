@@ -1,0 +1,13 @@
+# udev rule for rigdeck: makes the Stream Deck Plus a systemd device,
+# /dev/streamdeckplus, so the rigdeck user service can start when the deck is
+# plugged in and stop when it is unplugged (see rigdeck.service).
+#
+# Install (as root):
+#   install -m644 rigdeck/70-streamdeck-plus.rules /etc/udev/rules.d/
+#   udevadm control --reload
+#   udevadm trigger --subsystem-match=hidraw --action=add
+#
+# Access to the device for the logged-in user already comes from systemd's
+# own rules, which tag the deck as an AV production controller.
+
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", ATTRS{idProduct}=="0084", TAG+="systemd", SYMLINK+="streamdeckplus"

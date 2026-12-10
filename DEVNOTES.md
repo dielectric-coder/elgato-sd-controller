@@ -186,10 +186,24 @@ As of 2026-12-08. rigdeck has only been run against sdroxide.
   flag, read by the main loop every 15 ms.
 - **Mute is acted on at release** of the volume dial, not at press, so that
   a hold does not also mute.
-- **Service** (`rigdeck/rigdeck.service`): a systemd user unit with
-  `Restart=always` and no start limit, so the long press restarts rigdeck
-  and an unplugged deck is retried every three seconds. It is not installed
-  by anything in the repository; the README gives the commands.
+- **Service** (`rigdeck/rigdeck.service`): a systemd user unit bound to
+  `dev-streamdeckplus.device` (`BindsTo=`, `WantedBy=`), which the udev rule
+  `rigdeck/70-streamdeck-plus.rules` creates by tagging the deck's hidraw
+  node `systemd` with the symlink `/dev/streamdeckplus`. Plugging the deck in
+  starts rigdeck and unplugging it stops it; `Restart=always` brings it back
+  after the long press. Until 2026-12-10 the unit had no device binding and
+  retried an absent deck every three seconds, which logged some 17,000
+  restarts in a day. Nothing in the repository installs either file; the
+  README gives the commands.
+- **Start-up wait** (`rigdeck/src/startup.rs`): a deck enumerates at once
+  but stays black for a few seconds before its firmware shows a dim
+  "elgato" logo on the strip. The old retry loop opened it within a second
+  and drew during that time, which is suspected (not proven) to cause the
+  fault where the strip shows ghosted, mirrored images of keys 4–7, cleared
+  only by unplugging; the reset command did not clear it. rigdeck now waits
+  until the deck is `--settle` seconds old (default 6), measured from the
+  `I:` line (CLOCK_MONOTONIC, µs) of its udev database entry
+  `/run/udev/data/c<major>:<minor>`. An older deck is used at once.
 - **On the development machine** the service is installed and enabled, with
   `--region 2 --brightness 70` on its `ExecStart` line, and runs the binary
   from `cargo install --path rigdeck`. After a code change: install again,

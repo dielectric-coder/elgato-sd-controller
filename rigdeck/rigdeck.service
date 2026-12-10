@@ -1,5 +1,9 @@
 # systemd user service for rigdeck.
 #
+# It starts when the Stream Deck Plus is plugged in and stops when it is
+# unplugged. That needs the udev rule rigdeck/70-streamdeck-plus.rules,
+# which names the deck /dev/streamdeckplus for systemd.
+#
 # Install:
 #   cargo install --path rigdeck
 #   mkdir -p ~/.config/systemd/user
@@ -12,15 +16,17 @@
 
 [Unit]
 Description=rigdeck, radio control from a Stream Deck Plus
-# Keep trying for as long as it takes: the deck may be plugged in later.
-StartLimitIntervalSec=0
+# Runs only while the deck is plugged in: started with it, stopped with it.
+BindsTo=dev-streamdeckplus.device
+After=dev-streamdeckplus.device
 
 [Service]
 ExecStart=%h/.cargo/bin/rigdeck
-# rigdeck exits when the volume dial is held down for two seconds, and when
-# the deck is unplugged. Either way it is started again.
+# Holding the volume dial down for two seconds makes rigdeck exit; it is
+# then started again. A just-plugged-in deck is left a few seconds to start
+# up by rigdeck itself (--settle).
 Restart=always
-RestartSec=3
+RestartSec=1
 
 [Install]
-WantedBy=default.target
+WantedBy=dev-streamdeckplus.device

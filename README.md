@@ -148,8 +148,19 @@ connection.
 Hold the volume dial down for two seconds, or press Ctrl-C, to quit.
 rigdeck then saves the band memory and blanks the keys and the touch strip.
 
-To have rigdeck start at login and come back by itself, run it as a systemd
-user service. The repository has a unit file for it:
+To have rigdeck start whenever the deck is plugged in, run it as a systemd
+user service. It takes a udev rule, which tells systemd about the deck, and
+a unit file; both are in the repository. The udev rule is installed as root:
+
+```bash
+sudo install -m644 rigdeck/70-streamdeck-plus.rules /etc/udev/rules.d/
+```
+
+```bash
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw --action=add
+```
+
+Then, as yourself:
 
 ```bash
 cargo install --path rigdeck
@@ -167,13 +178,18 @@ systemctl --user daemon-reload
 systemctl --user enable --now rigdeck
 ```
 
-Put your options on the `ExecStart` line of the copied file. The service
-restarts rigdeck three seconds after it exits, whatever the reason, so:
+Put your options on the `ExecStart` line of the copied file. With the
+service:
 
+- plugging the deck in **starts** rigdeck, and unplugging it stops it;
 - holding the volume dial for two seconds **restarts** rigdeck;
-- after the deck is unplugged, rigdeck comes back once it is plugged in
-  again;
 - to really stop it, use `systemctl --user stop rigdeck`.
+
+A deck that was just plugged in stays black for a few seconds while it
+starts up, then shows a dim "elgato" logo. Drawing on it before then can
+leave the display garbled, so rigdeck waits until the deck has been plugged
+in for six seconds (`--settle SECONDS` changes it). A restart with the deck
+already plugged in does not wait.
 
 Its messages go to the journal: `journalctl --user -u rigdeck`.
 
